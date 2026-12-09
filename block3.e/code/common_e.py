@@ -1,5 +1,7 @@
 """Block 3.e - shared inputs, settings and wiring.
 
+E1C CHANGE: block3.e1c = block3.e1b + time weights (HALF_LIFE_DAYS, time_weights; lines marked "E1C CHANGE").
+
 Block 3.e is Path 1's XGBoost regime model (4 regimes, multi:softprob, Path 1 params and class weights,
 33 market + ATM +-15 chain features) trained as ONE model that walks forward through time:
 
@@ -40,8 +42,8 @@ ATM15_DIR = ROOT / "output" / "block3_no_vega_atm15_2026-10-15"         # Path 1
 CHAIN_DIR = ROOT / "mlmodel" / "output" / "block3_no_vega_all_strikes_2026-10-14"   # chain.py
 
 # ---------------------------------------------------------------- outputs ---
-RESULTS = BASE / "results_e1b"          # fold_01 .. fold_NN (model, predictions, periods, record) + pooled
-PATH_NAME = "block3.e1b"
+RESULTS = BASE / "results_e1c"          # fold_01 .. fold_NN (model, predictions, periods, record) + pooled  # E1C CHANGE
+PATH_NAME = "block3.e1c"  # E1C CHANGE
 
 # ---------------------------------------------------------------- settings ---
 WINDOW = 20                             # Block 2 label window (unchanged)
@@ -50,10 +52,12 @@ VAL_DAYS = 30                           # validation: 30 trading days, one day a
 TEST_DAYS = 30                          # test: 30 trading days, predict only
 ROUNDS_PER_DAY = 3                      # e1 (fixed rounds): rounds added for every newly learned day
 BATCH_DAYS = 10                         # days per DataIter batch (Path 1 default; speed only)
+HALF_LIFE_DAYS = 250                    # E1C CHANGE: time weight halves every 250 trading days (Path 1.1)
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))                       # `core` = Operator/core (as the original did)
 
+import numpy as np  # noqa: E402  # E1C CHANGE
 import pandas as pd  # noqa: E402
 
 from core.block3_model import config as C  # noqa: E402
@@ -107,6 +111,17 @@ def matched_dates() -> list[str]:
 
 def patch_core() -> None:
     C.LABEL_WINDOW = WINDOW
+
+
+def time_weights(dates: list[str], half_life: float = HALF_LIFE_DAYS) -> dict[str, float]:  # E1C CHANGE
+    """Path 1.1's time weight (its common11.py, unchanged) of every learned day: 0.5 ** (age / half_life),  # E1C CHANGE
+    age = trading days before the newest learned day (newest = 0), scaled to an average of 1 over the days."""  # E1C CHANGE
+    dates = list(dates)  # E1C CHANGE
+    if dates != sorted(dates) or len(set(dates)) != len(dates):  # E1C CHANGE
+        raise RuntimeError("learned dates must be unique and in date order")  # E1C CHANGE
+    age = np.arange(len(dates) - 1, -1, -1, dtype=float)  # E1C CHANGE
+    w = 0.5 ** (age / half_life)  # E1C CHANGE
+    return dict(zip(dates, w / w.mean()))  # E1C CHANGE
 
 
 def baseline_features() -> list[str]:
