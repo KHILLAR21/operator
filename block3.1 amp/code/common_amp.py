@@ -1,4 +1,4 @@
-"""Block 3.a1 - shared inputs, original-code wiring and the one-vs-rest binary target.             # A1 CHANGE
+"""Block 3.a2 - shared inputs, original-code wiring and the one-vs-rest binary target (a1 + balanced weights).  # A2 CHANGE
 
 Block 3.a1 = Block 3.1 AMP run once per regime: 4 independent binary models, each <regime> = 1 and the other     # A1 CHANGE
 three = 0 (set_positive), trained on the Block 2 V4 labels, no class weights.                                   # A1 CHANGE
@@ -39,8 +39,8 @@ ATM15_DIR = ROOT / "output" / "block3_no_vega_atm15_2026-10-15"         # Path 1
 CHAIN_DIR = ROOT / "mlmodel" / "output" / "block3_no_vega_all_strikes_2026-10-14"   # chain.py
 
 # ---------------------------------------------------------------- outputs ---
-RESULTS = BASE / "results_a1"           # <regime>/fold_01 .. fold_15 + pooled files; predictions_4regimes  # A1 CHANGE
-EVALUATION = BASE / "evaluation_a1"     # <regime>/ pooled + per-fold evaluation                            # A1 CHANGE
+RESULTS = BASE / "results_a2"           # <regime>/fold_01 .. fold_15 + pooled files; predictions_4regimes  # A2 CHANGE
+EVALUATION = BASE / "evaluation_a2"     # <regime>/ pooled + per-fold evaluation                            # A2 CHANGE
 
 # ---------------------------------------------------------------- settings ---
 WINDOW = 20                             # Block 2 label window (unchanged)

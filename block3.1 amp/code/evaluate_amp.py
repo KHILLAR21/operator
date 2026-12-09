@@ -1,5 +1,5 @@
 """Block 3.a1 - evaluation of one regime model's pooled walk-forward test predictions.              # A1 CHANGE
-(block3.a1: reads results_a1/<regime>/, writes evaluation_a1/<regime>/; amp columns are named pos.)  # A1 CHANGE
+(block3.a2: reads results_a2/<regime>/, writes evaluation_a2/<regime>/; amp columns are named pos.)  # A2 CHANGE
 
 Reads results/fold_*/fold_record.json, results/periods_all_folds.parquet and results/predictions_all_folds.parquet
 and writes, under "block3.1 amp/evaluation":
@@ -66,7 +66,7 @@ def main() -> None:
     table = by_fold(records)
     table.to_csv(out / "by_fold.csv", index=False)
     summary = {
-        "model": f"block3.a1 (one-vs-rest binary {G.POSITIVE} / {G.NEGATIVE}, Block 2 V4 labels)",  # A1 CHANGE
+        "model": f"block3.a2 (one-vs-rest binary {G.POSITIVE} / {G.NEGATIVE}, balanced weights, Block 2 V4 labels)",  # A2 CHANGE
         "folds": [int(r["fold"]) for r in records],
         "test_span": {"start": str(preds["Date"].min()), "end": str(preds["Date"].max()),
                       "n_days": int(preds["Date"].nunique())},

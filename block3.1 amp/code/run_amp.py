@@ -1,4 +1,11 @@
-"""Block 3.a1 - Block 3.1 AMP run once per regime: 4 independent one-vs-rest binary models, Block 2 V4 labels.  # A1 CHANGE
+"""Block 3.a2 - block3.a1 with class weights: each of the 4 binary models balances its 1s and 0s.                # A2 CHANGE
+
+A2 CHANGE (lines marked "A2 CHANGE"; everything else is block3.a1, unchanged):                                   # A2 CHANGE
+  weights      Path 1's rule core/block3_model/train.py class_weights() on each binary target: inverse          # A2 CHANGE
+               frequency, mean-normalised, clip 10 -> 1s and 0s carry equal total weight; base_score = the       # A2 CHANGE
+               weighted share of 1s (0.5); outputs in results_a2/, evaluation_a2/. Early stopping unweighted.    # A2 CHANGE
+
+Block 3.a1 description (still valid except the weights):                                                        # A2 CHANGE
 
 A1 CHANGES (lines marked "A1 CHANGE"; everything else is Block 3.1 AMP, unchanged):                              # A1 CHANGE
   a. regimes      every fold is trained 4 times, once per regime (common_amp.set_positive): <regime> = 1,       # A1 CHANGE
@@ -55,6 +62,7 @@ from core.block3_model import config as C  # noqa: E402
 from core.block3_model import dataset as D  # noqa: E402
 from core.block3_model import features as F  # noqa: E402
 from core.block3_model import predict as P  # noqa: E402
+from core.block3_model import train as T  # noqa: E402                              # A2 CHANGE
 from core.block3_model.folds import Fold, make_folds, val_split, validate_folds  # noqa: E402
 
 A, CH = G.A, G.CH
@@ -85,8 +93,9 @@ class Days:
 
 class DayIter(xgb.DataIter):
     def __init__(self, days: Days, dates: list[str], y: dict | None, batch_days: int,
-                 feats: list[str], cache_prefix: str | None = None):
+                 feats: list[str], cache_prefix: str | None = None, w: dict | None = None):  # A2 CHANGE
         self.days, self.y, self.feats = days, y, feats
+        self.w = w                                                                  # A2 CHANGE
         self.batches = [dates[i:i + batch_days] for i in range(0, len(dates), batch_days)]
         self.i = 0
         super().__init__(release_data=True, cache_prefix=cache_prefix)
@@ -99,6 +108,8 @@ class DayIter(xgb.DataIter):
         kw = {}
         if self.y is not None:
             kw["label"] = np.concatenate([self.y[d] for d in ds])    # AMP CHANGE: no weight (no class weights)
+        if self.w is not None:                                                      # A2 CHANGE
+            kw["weight"] = np.concatenate([self.w[d] for d in ds])                  # A2 CHANGE
         input_data(data=X, feature_names=self.feats, **kw)
         self.i += 1
         return True
@@ -176,10 +187,13 @@ def train_fold(fold: Fold, labels: pd.DataFrame, mk: pd.DataFrame, base_feats: l
     tr = train_all[train_all["Date"].isin(tr_dates)]
     va_all = train_all[train_all["Date"].isin(va_dates)]
     y_tr = G.encode_amp(tr[C.TARGET])
-    base_score = float(y_tr.mean())                                   # AMP share of training-subset minutes
+    w = T.class_weights(y_tr)                                         # A2 CHANGE: Path 1 rule on the 0 / 1 target
+    w_tr = T._weights(y_tr, w)                                        # A2 CHANGE
+    base_score = float((w_tr * y_tr).sum() / w_tr.sum())              # A2 CHANGE: weighted share of 1s (0.5)
     if not 0.0 < base_score < 1.0:
         raise RuntimeError(f"fold {fold.idx}: training subset {G.POSITIVE} share {base_score} is not inside (0, 1)")  # A1 CHANGE
     y_by = {d: G.encode_amp(g[C.TARGET]) for d, g in tr.groupby("Date", sort=False)}
+    w_by = {d: T._weights(v, w) for d, v in y_by.items()}             # A2 CHANGE
     scorer = M.AmpPeriodScorer(va_all["Date"].to_numpy(), va_all["pos"].to_numpy(),
                                G.encode_amp_or_missing(va_all[C.TARGET]))
 
@@ -190,11 +204,11 @@ def train_fold(fold: Fold, labels: pd.DataFrame, mk: pd.DataFrame, base_feats: l
         shutil.rmtree(cache, ignore_errors=True)
         cache.mkdir(parents=True)
         dtr = xgb.ExtMemQuantileDMatrix(DayIter(days_tr, list(tr_dates), y_by, batch_days, feats,
-                                                cache_prefix=str(cache / "tr")))
+                                                cache_prefix=str(cache / "tr"), w=w_by))  # A2 CHANGE
         dva = xgb.ExtMemQuantileDMatrix(DayIter(days_tr, list(va_dates), None, batch_days, feats,
                                                 cache_prefix=str(cache / "va")), ref=dtr)
     else:
-        dtr = xgb.QuantileDMatrix(DayIter(days_tr, list(tr_dates), y_by, batch_days, feats))
+        dtr = xgb.QuantileDMatrix(DayIter(days_tr, list(tr_dates), y_by, batch_days, feats, w=w_by))  # A2 CHANGE
         dva = xgb.QuantileDMatrix(DayIter(days_tr, list(va_dates), None, batch_days, feats), ref=dtr)
     if dtr.num_row() != len(tr) or dva.num_row() != len(va_all) or dtr.num_col() != len(feats):
         raise RuntimeError("DMatrix shape does not match the frames")
@@ -244,7 +258,7 @@ def train_fold(fold: Fold, labels: pd.DataFrame, mk: pd.DataFrame, base_feats: l
 
     xgb_params = {k: v for k, v in params.items()}
     record = {
-        "fold": fold.idx, "model": f"block3.a1 (one-vs-rest binary {G.POSITIVE} / {G.NEGATIVE}, Block 2 V4 labels)",  # A1 CHANGE
+        "fold": fold.idx, "model": f"block3.a2 (one-vs-rest binary {G.POSITIVE} / {G.NEGATIVE}, balanced weights, Block 2 V4 labels)",  # A2 CHANGE
         "label_file": str(G.B2_FILE), "manifest_version": manifest["version"], "n_features": len(feats),
         "n_base_features": len(base_feats), "n_chain_features": int(len(cols)), "chain_screen": screen,
         "train": {"start": fold.train_start, "end": fold.train_end, "n_days": len(fold.train_dates),
@@ -257,9 +271,9 @@ def train_fold(fold: Fold, labels: pd.DataFrame, mk: pd.DataFrame, base_feats: l
                  "n_periods_scored": m["n_periods"]},
         "target": {"positive": G.POSITIVE, "negative": f"{G.NEGATIVE} = " + " / ".join(
                    c for c in C.CLASSES if c != G.POSITIVE)},
-        "class_weights": "none (every training minute weight 1)",
-        "base_score": {"value": base_score, "source": "AMP share of the training-subset minutes (validation tail "
-                                                      "excluded)", "booster_config": saved_bs},
+        "class_weights": {G.NEGATIVE: round(w[0], 6), G.POSITIVE: round(w[1], 6)},  # A2 CHANGE
+        "base_score": {"value": base_score, "source": "weighted share of 1s in the training subset (validation "  # A2 CHANGE
+                                                      "tail excluded)", "booster_config": saved_bs},  # A2 CHANGE
         "train_class_counts": {G.NEGATIVE: int((y_tr == 0).sum()), G.POSITIVE: int((y_tr == 1).sum())},
         "validation_period_counts": {G.NEGATIVE: int((scorer.y == 0).sum()), G.POSITIVE: int((scorer.y == 1).sum())},
         "xgb_params": {**xgb_params, "custom_metric": G.ES_METRIC},
