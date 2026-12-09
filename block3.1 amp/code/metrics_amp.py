@@ -1,4 +1,5 @@
-"""Block 3.1 AMP - validation smoothing, 30-minute period aggregation and metrics for the binary model.
+"""Block 3.a1 - validation smoothing, 30-minute period aggregation and metrics for each binary regime model.  # A1 CHANGE
+(Text below says AMP / P(AMP): in block3.a1 read it as the current regime, common_amp.POSITIVE.)            # A1 CHANGE
 
 The smoothing and the period rule are the original Block 4 / Block 3 ones (core/block4_state/periods.py), applied
 to the two-column vector [P(NOT_AMP), P(AMP)]:
@@ -72,7 +73,7 @@ def period_frame(minutes: pd.DataFrame, p_amp: np.ndarray) -> pd.DataFrame:
     sm = P4.smooth_sessions(G.two_col(p_amp), lay)[:, 1]
     end = lay.period_end_row
     out = lay.periods.copy()
-    out["smooth_prob_amp"] = sm[end]
+    out["smooth_prob_pos"] = sm[end]                                                  # A1 CHANGE
     pred = G.two_col(sm[end]).argmax(axis=1)                 # argmax of [P(NOT_AMP), P(AMP)], as Path 1
     out["predicted_label"] = [G.BIN_CLASSES[i] for i in pred]
     out["actual_label"] = minutes[C.TARGET].astype(object).to_numpy()[end]        # 4-class Block 2 label
@@ -109,7 +110,7 @@ def metrics(y: np.ndarray, p_amp: np.ndarray) -> dict:
         "brier": float(((proba[:, 1] - y) ** 2).mean()),
         "per_class": per_class,
         "confusion": confusion_matrix(y, pred, labels=LABELS).tolist(),
-        "confusion_layout": "rows = true [NOT_AMP, AMPLIFICATION], columns = predicted [NOT_AMP, AMPLIFICATION]",
+        "confusion_layout": f"rows = true [{G.NEGATIVE}, {G.POSITIVE}], columns = predicted [{G.NEGATIVE}, {G.POSITIVE}]",  # A1 CHANGE
     }
 
 
@@ -117,11 +118,12 @@ def period_metrics(periods: pd.DataFrame) -> dict:
     """PRIMARY score: one sample per scored period, end-of-period smoothed P(AMP) vs the end minute's label."""
     s = scored_periods(periods)
     y = s["y_true"].to_numpy(dtype=int)
-    p = s["smooth_prob_amp"].to_numpy(dtype=float)
+    p = s["smooth_prob_pos"].to_numpy(dtype=float)                                    # A1 CHANGE
     m = metrics(y, p)
     m["n_periods"] = m["n_test"]
     m["period_log_loss"] = P4.period_log_loss(y, G.two_col(p))
-    m["unit"] = "30-minute period, end-of-period smoothed P(AMP) vs the end minute's AMP / NOT-AMP label"
+    m["unit"] = (f"30-minute period, end-of-period smoothed P({G.POSITIVE}) vs the end minute's "  # A1 CHANGE
+                 f"{G.POSITIVE} / {G.NEGATIVE} label")                                              # A1 CHANGE
     return m
 
 
@@ -135,5 +137,5 @@ def fold_line(fold_idx: int, test_range: str, m: dict) -> str:
     a = m["per_class"][G.POSITIVE]
     return (f"fold {fold_idx} {test_range}  n={m['n_test']:6d}  periodLL={m['period_log_loss']:.4f}  "
             f"acc={m['accuracy']:.3f}  macroF1={m['macro_f1']:.3f}  brier={m['brier']:.4f}  |  "
-            f"AMP P/R/F1={a['precision']:.2f}/{a['recall']:.2f}/{a['f1']:.2f}  "
-            f"AMP share={a['share_of_test']:.3f}")
+            f"{G.POSITIVE} P/R/F1={a['precision']:.2f}/{a['recall']:.2f}/{a['f1']:.2f}  "  # A1 CHANGE
+            f"{G.POSITIVE} share={a['share_of_test']:.3f}")                                # A1 CHANGE

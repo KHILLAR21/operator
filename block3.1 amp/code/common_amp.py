@@ -1,7 +1,7 @@
-"""Block 3.1 AMP - shared inputs, original-code wiring and the AMP / NOT-AMP target.
+"""Block 3.a1 - shared inputs, original-code wiring and the one-vs-rest binary target.             # A1 CHANGE
 
-Block 3.1 AMP = Path 1 (Operator/output/block3_no_vega_atm15_2026-10-15/run_atm15.py) turned into a binary
-model: AMPLIFICATION = 1, STICKY / SLOW_TREND / UNCERTAIN = 0, trained on the Block 2 V4 labels.
+Block 3.a1 = Block 3.1 AMP run once per regime: 4 independent binary models, each <regime> = 1 and the other     # A1 CHANGE
+three = 0 (set_positive), trained on the Block 2 V4 labels, no class weights.                                   # A1 CHANGE
 
 Nothing is copied from the Operator project. Every input is read where it lives, and the original model code is
 imported from where it lives, unchanged:
@@ -39,8 +39,8 @@ ATM15_DIR = ROOT / "output" / "block3_no_vega_atm15_2026-10-15"         # Path 1
 CHAIN_DIR = ROOT / "mlmodel" / "output" / "block3_no_vega_all_strikes_2026-10-14"   # chain.py
 
 # ---------------------------------------------------------------- outputs ---
-RESULTS = BASE / "results"              # fold_01 .. fold_15 (model, predictions, periods, record) + pooled files
-EVALUATION = BASE / "evaluation"        # pooled + per-fold evaluation
+RESULTS = BASE / "results_a1"           # <regime>/fold_01 .. fold_15 + pooled files; predictions_4regimes  # A1 CHANGE
+EVALUATION = BASE / "evaluation_a1"     # <regime>/ pooled + per-fold evaluation                            # A1 CHANGE
 
 # ---------------------------------------------------------------- settings ---
 WINDOW = 20                             # Block 2 label window (unchanged)
@@ -59,6 +59,25 @@ import pandas as pd  # noqa: E402
 
 from core.block3_model import config as C  # noqa: E402
 from core.block3_model import dataset as D  # noqa: E402
+
+REGIMES = tuple(C.CLASSES)              # the 4 one-vs-rest models, in Block 2 class order          # A1 CHANGE
+
+
+def set_positive(regime: str) -> None:                                                            # A1 CHANGE
+    """Select the regime the binary model learns: <regime> = 1, the other three = 0."""           # A1 CHANGE
+    global POSITIVE, NEGATIVE, BIN_CLASSES                                                        # A1 CHANGE
+    if regime not in REGIMES:                                                                     # A1 CHANGE
+        raise ValueError(f"unknown regime {regime!r}; expected one of {REGIMES}")                 # A1 CHANGE
+    POSITIVE, NEGATIVE = regime, f"NOT_{regime}"                                                  # A1 CHANGE
+    BIN_CLASSES = (NEGATIVE, POSITIVE)                                                            # A1 CHANGE
+
+
+def results_dir() -> Path:                                                                        # A1 CHANGE
+    return RESULTS / POSITIVE.lower()                                                             # A1 CHANGE
+
+
+def evaluation_dir() -> Path:                                                                     # A1 CHANGE
+    return EVALUATION / POSITIVE.lower()                                                          # A1 CHANGE
 
 
 def _load(name: str, path: Path):

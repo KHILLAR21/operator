@@ -1,4 +1,14 @@
-"""Block 3.1 AMP - Path 1 walk-forward as a binary AMP / NOT-AMP model, on the Block 2 V4 labels.
+"""Block 3.a1 - Block 3.1 AMP run once per regime: 4 independent one-vs-rest binary models, Block 2 V4 labels.  # A1 CHANGE
+
+A1 CHANGES (lines marked "A1 CHANGE"; everything else is Block 3.1 AMP, unchanged):                              # A1 CHANGE
+  a. regimes      every fold is trained 4 times, once per regime (common_amp.set_positive): <regime> = 1,       # A1 CHANGE
+                  the other three = 0. Each model has its own base_score (that regime's training-subset share),  # A1 CHANGE
+                  its own early stopping and its own folder results_a1/<regime>/, evaluation_a1/<regime>/        # A1 CHANGE
+  b. output       results_a1/predictions_4regimes.parquet: p_sticky, p_slow_trend, p_amplification,             # A1 CHANGE
+                  p_uncertain per test minute, left as they are (independent models: they do not sum to 1)      # A1 CHANGE
+  c. names        prob_amp -> prob_pos (probability of the model's own regime)                                  # A1 CHANGE
+
+Block 3.1 AMP description, still valid per regime model (read AMPLIFICATION as <regime>):                       # A1 CHANGE
 
 Copy of Path 1 (Operator/output/block3_no_vega_atm15_2026-10-15/run_atm15.py). Everything is the original's
 (features: 33 Block 1 market features + ATM +-15 chain block with the per-fold training-window screen; folds,
@@ -126,7 +136,7 @@ def minute_output(frame: pd.DataFrame, p_amp: np.ndarray, fold_idx: int) -> pd.D
     out["actual_label"] = frame[C.TARGET].to_numpy(dtype=object)     # 4-class Block 2 label (or None)
     out["label_reason"] = frame["label_reason"].to_numpy(dtype=object)
     out["predicted_label"] = [G.BIN_CLASSES[i] for i in pred]
-    out["prob_amp"] = p_amp
+    out["prob_pos"] = p_amp                                                           # A1 CHANGE
     out["y_true"] = G.encode_amp_or_missing(frame[C.TARGET])         # 1 AMP / 0 NOT-AMP / -1 excluded
     out["y_pred"] = pred
     return out
@@ -168,7 +178,7 @@ def train_fold(fold: Fold, labels: pd.DataFrame, mk: pd.DataFrame, base_feats: l
     y_tr = G.encode_amp(tr[C.TARGET])
     base_score = float(y_tr.mean())                                   # AMP share of training-subset minutes
     if not 0.0 < base_score < 1.0:
-        raise RuntimeError(f"fold {fold.idx}: training subset AMP share {base_score} is not inside (0, 1)")
+        raise RuntimeError(f"fold {fold.idx}: training subset {G.POSITIVE} share {base_score} is not inside (0, 1)")  # A1 CHANGE
     y_by = {d: G.encode_amp(g[C.TARGET]) for d, g in tr.groupby("Date", sort=False)}
     scorer = M.AmpPeriodScorer(va_all["Date"].to_numpy(), va_all["pos"].to_numpy(),
                                G.encode_amp_or_missing(va_all[C.TARGET]))
@@ -234,7 +244,7 @@ def train_fold(fold: Fold, labels: pd.DataFrame, mk: pd.DataFrame, base_feats: l
 
     xgb_params = {k: v for k, v in params.items()}
     record = {
-        "fold": fold.idx, "model": "block3.1 amp (Path 1, binary AMP / NOT-AMP, Block 2 V4 labels)",
+        "fold": fold.idx, "model": f"block3.a1 (one-vs-rest binary {G.POSITIVE} / {G.NEGATIVE}, Block 2 V4 labels)",  # A1 CHANGE
         "label_file": str(G.B2_FILE), "manifest_version": manifest["version"], "n_features": len(feats),
         "n_base_features": len(base_feats), "n_chain_features": int(len(cols)), "chain_screen": screen,
         "train": {"start": fold.train_start, "end": fold.train_end, "n_days": len(fold.train_dates),
@@ -280,16 +290,37 @@ def collect() -> None:
     evaluate_amp.main()
 
 
+def combine() -> None:                                                                                # A1 CHANGE
+    """The 4 regime models' pooled test predictions side by side, one row per test minute."""         # A1 CHANGE
+    key = ["Date", "stamp", "pos", "period", "fold", "actual_label"]                                  # A1 CHANGE
+    out = None                                                                                        # A1 CHANGE
+    for regime in G.REGIMES:                                                                          # A1 CHANGE
+        f = G.RESULTS / regime.lower() / "predictions_all_folds.parquet"                              # A1 CHANGE
+        if not f.exists():                                                                            # A1 CHANGE
+            print(f"combine skipped: {f} missing")                                                    # A1 CHANGE
+            return                                                                                    # A1 CHANGE
+        p = pd.read_parquet(f, columns=key + ["prob_pos"]).rename(columns={"prob_pos": f"p_{regime.lower()}"})  # A1 CHANGE
+        out = p if out is None else out.merge(p, on=key, how="outer", validate="one_to_one")          # A1 CHANGE
+    if out[[f"p_{r.lower()}" for r in G.REGIMES]].isna().any().any():                                 # A1 CHANGE
+        raise RuntimeError("the 4 regime models do not cover the same test minutes")                  # A1 CHANGE
+    out.to_parquet(G.RESULTS / "predictions_4regimes.parquet", index=False)                          # A1 CHANGE
+    print(f"wrote {G.RESULTS / 'predictions_4regimes.parquet'} ({len(out)} minutes)")                 # A1 CHANGE
+
+
 def main() -> None:
+    global OUT                                                                                        # A1 CHANGE
     ap = argparse.ArgumentParser()
     ap.add_argument("--folds", default=None)
     ap.add_argument("--batch-days", type=int, default=10)
     ap.add_argument("--extmem", action="store_true")
     ap.add_argument("--collect", action="store_true")
     a = ap.parse_args()
-    OUT.mkdir(parents=True, exist_ok=True)
     if a.collect:
-        collect()
+        for regime in G.REGIMES:                                                                      # A1 CHANGE
+            G.set_positive(regime)                                                                    # A1 CHANGE
+            OUT = G.results_dir()                                                                     # A1 CHANGE
+            collect()                                                                                 # A1 CHANGE
+        combine()                                                                                     # A1 CHANGE
         return
     G.patch_core()
     lay = A.layout()
@@ -311,12 +342,19 @@ def main() -> None:
             raise RuntimeError(f"fold {f.idx} differs from the baseline fold")
     print(f"{len(folds)} folds identical to the baseline; {len(base_feats)} base + chain layout {lay.n_cols} columns")
     want = None if a.folds is None else {int(x) for x in a.folds.split(",")}
-    for f in folds:
-        if want is None or f.idx in want:
-            print(f"\n=== {f.describe()}", flush=True)
-            train_fold(f, labels, mk, base_feats, lay, a.batch_days, a.extmem)
-    if want is None:
-        collect()
+    for regime in G.REGIMES:                                                                          # A1 CHANGE
+        G.set_positive(regime)                                                                        # A1 CHANGE
+        OUT = G.results_dir()                                                                         # A1 CHANGE
+        OUT.mkdir(parents=True, exist_ok=True)                                                        # A1 CHANGE
+        print(f"\n##### regime model: {G.POSITIVE} = 1, {G.NEGATIVE} = 0", flush=True)                # A1 CHANGE
+        for f in folds:                                                                               # A1 CHANGE
+            if want is None or f.idx in want:                                                         # A1 CHANGE
+                print(f"\n=== {G.POSITIVE} | {f.describe()}", flush=True)                             # A1 CHANGE
+                train_fold(f, labels, mk, base_feats, lay, a.batch_days, a.extmem)                    # A1 CHANGE
+        if want is None:                                                                              # A1 CHANGE
+            collect()                                                                                 # A1 CHANGE
+    if want is None:                                                                                  # A1 CHANGE
+        combine()                                                                                     # A1 CHANGE
 
 
 if __name__ == "__main__":

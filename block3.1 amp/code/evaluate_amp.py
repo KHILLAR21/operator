@@ -1,4 +1,5 @@
-"""Block 3.1 AMP - evaluation of the pooled walk-forward test predictions.
+"""Block 3.a1 - evaluation of one regime model's pooled walk-forward test predictions.              # A1 CHANGE
+(block3.a1: reads results_a1/<regime>/, writes evaluation_a1/<regime>/; amp columns are named pos.)  # A1 CHANGE
 
 Reads results/fold_*/fold_record.json, results/periods_all_folds.parquet and results/predictions_all_folds.parquet
 and writes, under "block3.1 amp/evaluation":
@@ -37,18 +38,18 @@ def by_fold(records: list[dict]) -> pd.DataFrame:
             "val_period_log_loss": r["early_stopping_metric"]["best_value"],
             "n_periods": m["n_periods"], "period_log_loss": m["period_log_loss"], "period_accuracy": m["accuracy"],
             "period_macro_f1": m["macro_f1"], "period_brier": m["brier"],
-            "period_amp_precision": a["precision"], "period_amp_recall": a["recall"], "period_amp_f1": a["f1"],
-            "period_amp_share": a["share_of_test"],
+            "period_pos_precision": a["precision"], "period_pos_recall": a["recall"], "period_pos_f1": a["f1"],  # A1 CHANGE
+            "period_pos_share": a["share_of_test"],                                                          # A1 CHANGE
             "n_minutes": mm["n_test"], "minute_log_loss": mm["log_loss"], "minute_accuracy": mm["accuracy"],
             "minute_macro_f1": mm["macro_f1"], "minute_brier": mm["brier"],
-            "minute_amp_precision": am["precision"], "minute_amp_recall": am["recall"], "minute_amp_f1": am["f1"],
-            "minute_amp_share": am["share_of_test"],
+            "minute_pos_precision": am["precision"], "minute_pos_recall": am["recall"], "minute_pos_f1": am["f1"],  # A1 CHANGE
+            "minute_pos_share": am["share_of_test"],                                                         # A1 CHANGE
         })
     return pd.DataFrame(rows).sort_values("fold").reset_index(drop=True)
 
 
 def main() -> None:
-    res, out = G.RESULTS, G.EVALUATION
+    res, out = G.results_dir(), G.evaluation_dir()                                    # A1 CHANGE
     files = sorted(res.glob("fold_*/fold_record.json"))
     if not files:
         raise FileNotFoundError(f"no fold records under {res}")
@@ -60,12 +61,12 @@ def main() -> None:
         raise RuntimeError("pooled files and fold records cover different folds")
 
     pooled_period = M.period_metrics(periods)
-    pooled_minute = M.minute_metrics(preds["y_true"].to_numpy(), preds["prob_amp"].to_numpy())
+    pooled_minute = M.minute_metrics(preds["y_true"].to_numpy(), preds["prob_pos"].to_numpy())  # A1 CHANGE
     out.mkdir(parents=True, exist_ok=True)
     table = by_fold(records)
     table.to_csv(out / "by_fold.csv", index=False)
     summary = {
-        "model": "block3.1 amp (Path 1, binary AMP / NOT-AMP, Block 2 V4 labels)",
+        "model": f"block3.a1 (one-vs-rest binary {G.POSITIVE} / {G.NEGATIVE}, Block 2 V4 labels)",  # A1 CHANGE
         "folds": [int(r["fold"]) for r in records],
         "test_span": {"start": str(preds["Date"].min()), "end": str(preds["Date"].max()),
                       "n_days": int(preds["Date"].nunique())},
