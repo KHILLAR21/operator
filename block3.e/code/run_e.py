@@ -1,14 +1,18 @@
-"""Block 3.e1b - one XGBoost model walking forward: daily validation learning, FIXED 3 rounds per learned day,
-new trees learn ALL days learned so far with equal weight (Path 1 class weights only).
+"""Block 3.e2b - one XGBoost model walking forward: daily validation learning, rounds NOT fixed: every learned  # E2B CHANGE
+day's rounds are picked by Path 1's early stopping on the validation days not learned yet; new trees learn ALL  # E2B CHANGE
+days learned so far with equal weight (Path 1 class weights only).  # E2B CHANGE
 
 Per fold (plan_e.py), with the model carried over from the previous fold:
 
     learn    fold 1: the first 4 calendar months, trained from scratch with Path 1's early stopping (up to
                      800 rounds, stop after 50 without improvement, period log loss) where the exam is the fold's
                      30 validation days as one block; the model is trimmed to the best round.
-             fold k: the previous fold's 30 test days: 3 rounds per day = 90 rounds, added to the trees.
+             fold k: the previous fold's 30 test days, rounds by early stopping (up to 800, patience 50) with the  # E2B CHANGE
+                     fold's 30 validation days as the exam; 0 rounds kept if no new round beats the model.  # E2B CHANGE
     validate for each of the 30 validation days: predict the day with the model learned up to the day before,
-             then learn the day: 3 rounds added, trained on every day learned so far.
+             then learn the day, trained on every day learned so far:  # E2B CHANGE
+               days 1-20:  early stopping, exam = the validation days after it (day 20: days 21-30);  # E2B CHANGE
+               days 21-30: day 20's count of rounds, each.  # E2B CHANGE
     test     30 days, predicted with one fixed model (the one after validation day 30). No learning.
 
 Everything else is Path 1's (Operator/output/block3_no_vega_atm15_2026-10-15/run_atm15.py): XGBoost params and
@@ -20,7 +24,7 @@ EWMA smoothing) and minute metrics. No Block 4: no thresholds, no states.
     python -u block3.e/code/run_e.py [--until N] [--batch-days 10] [--extmem] [--collect]
         --until N   stop after fold N (the run resumes after the last finished fold on the next call)
         --extmem    learning / exam matrices as xgboost.ExtMemQuantileDMatrix, pages cached on disk
-        --collect   only pool results_e1b/fold_*/ into the pooled files
+        --collect   only pool results_e2b/fold_*/ into the pooled files  # E2B CHANGE
 """
 
 from __future__ import annotations
@@ -182,16 +186,18 @@ class Learner:
         """Learn `new_dates`: add exactly n_rounds rounds, trained on ALL learned days."""
         t0, before = time.time(), self.n_rounds
         self._add(new_dates)
-        dtr = self._matrix(self.learned, y=True)
-        self.booster = xgb.train(self.params, dtr, num_boost_round=n_rounds, xgb_model=self.booster)
-        del dtr
-        shutil.rmtree(self.cache_dir, ignore_errors=True)
+        if n_rounds > 0:  # E2B CHANGE: day 20's count can be 0 - then nothing is trained
+            dtr = self._matrix(self.learned, y=True)
+            self.booster = xgb.train(self.params, dtr, num_boost_round=n_rounds, xgb_model=self.booster)
+            del dtr
+            shutil.rmtree(self.cache_dir, ignore_errors=True)
         self._check_base_score()
         return self._record(kind, list(new_dates), before, t0, rule=f"fixed {n_rounds} rounds")
 
     def learn_es(self, new_dates: list[str], exam_dates: list[str], kind: str) -> dict:
         """Learn `new_dates` with Path 1's early stopping: rounds trained on ALL learned days, after each round the
-        period log loss of `exam_dates` (never learned at this point); keep the rounds up to the best one."""
+        period log loss of `exam_dates` (never learned at this point); keep the rounds up to the best one, or none
+        when no new round beats the current model on the exam."""  # E2B CHANGE
         t0, before = time.time(), self.n_rounds
         if set(exam_dates) & set(self.learned) or set(exam_dates) & set(new_dates):
             raise RuntimeError("the exam days must not be learned")
@@ -201,6 +207,10 @@ class Learner:
         ex = self.days.rows(list(exam_dates))
         scorer = P4.PeriodScorer(ex["Date"].to_numpy(), ex["pos"].to_numpy(), D.encode_or_missing(ex[C.TARGET]),
                                  class_weight=self.class_w)
+        start_value = None  # E2B CHANGE: the exam score of the model before this step (0 new rounds)
+        if self.booster is not None:  # E2B CHANGE
+            p0 = self.booster.predict(dex, iteration_range=(0, before))  # E2B CHANGE
+            start_value = float(scorer.log_loss(p0.reshape(-1, len(C.CLASSES)), weighted=C.ES_CLASS_WEIGHTED))  # E2B CHANGE
         history: dict = {}
         booster = xgb.train(self.params, dtr, num_boost_round=C.NUM_ROUNDS, evals=[(dex, "val")],
                             custom_metric=T.period_metric(scorer, dex), maximize=False,
@@ -210,9 +220,11 @@ class Learner:
         shutil.rmtree(self.cache_dir, ignore_errors=True)
         curve = history["val"][C.ES_METRIC]
         best = int(booster.best_iteration)                    # absolute round index (0-based)
-        self.booster = booster[:best + 1]                     # drop the patience rounds after the best one
+        if start_value is None or curve[best - before] < start_value:  # E2B CHANGE
+            self.booster = booster[:best + 1]                 # drop the patience rounds after the best one
+        # else: no new round beats the model -> keep it as it was (0 new rounds)  # E2B CHANGE
         self._check_base_score()
-        return self._record(kind, list(new_dates), before, t0, rule="early stopping",
+        return self._record(kind, list(new_dates), before, t0, rule="early stopping", start_value=start_value,  # E2B CHANGE
                             exam_first=exam_dates[0], exam_last=exam_dates[-1], n_exam_days=len(exam_dates),
                             max_rounds=C.NUM_ROUNDS, patience=C.EARLY_STOPPING_ROUNDS,
                             rounds_evaluated=len(curve), best_value=float(curve[best - before]),
@@ -234,11 +246,16 @@ def walk_fold(fold: PL.EFold, L: Learner) -> tuple[dict[str, np.ndarray], dict[s
     if fold.idx == 1:
         L.learn_es(list(fold.learn_dates), list(fold.val_dates), kind="initial")
     else:
-        L.learn_fixed(list(fold.learn_dates), G.ROUNDS_PER_DAY * len(fold.learn_dates), kind="previous_test")
-    val_p = {}
-    for d in fold.val_dates:
+        L.learn_es(list(fold.learn_dates), list(fold.val_dates), kind="previous_test")  # E2B CHANGE
+    val_p, day_count = {}, None  # E2B CHANGE
+    for i, d in enumerate(fold.val_dates, 1):  # E2B CHANGE
         val_p[d] = L.predict(d)                               # model learned up to the day before
-        L.learn_fixed([d], G.ROUNDS_PER_DAY, kind="validation_day")
+        if i <= G.ES_LAST_DAY:  # E2B CHANGE: exam = the validation days after day i
+            s = L.learn_es([d], list(fold.val_dates[i:]), kind="validation_day")  # E2B CHANGE
+            if i == G.ES_LAST_DAY:  # E2B CHANGE
+                day_count = s["rounds_added"]  # E2B CHANGE
+        else:  # E2B CHANGE
+            L.learn_fixed([d], day_count, kind="validation_day")  # E2B CHANGE: day 20's count
     test_rounds = L.n_rounds
     test_p = {d: L.predict(d) for d in fold.test_dates}       # one fixed model, no learning
     if L.n_rounds != test_rounds:
@@ -285,8 +302,8 @@ def run_fold(fold: PL.EFold, L: Learner, manifest: dict) -> dict:
     record = {
         "fold": fold.idx, "path": G.PATH_NAME,
         "model": "Path 1 XGBoost (multi:softprob, Path 1 params + class weights) carried through all folds; "
-                 f"validation learned day by day, fixed {G.ROUNDS_PER_DAY} rounds per learned day, all learned "
-                 "days weighted equally",
+                 "validation learned day by day, rounds by early stopping on the unlearned validation days "  # E2B CHANGE
+                 f"(days 1-{G.ES_LAST_DAY}), then day {G.ES_LAST_DAY}'s count; all learned days weighted equally",  # E2B CHANGE
         "label_file": str(G.B2_FILE), "manifest_version": manifest["version"], "n_features": len(manifest["included"]),
         "n_base_features": manifest["n_base"], "n_chain_features": manifest["n_chain"],
         "chain_screen": manifest["chain_screen"],
@@ -299,7 +316,9 @@ def run_fold(fold: PL.EFold, L: Learner, manifest: dict) -> dict:
                  "n_minute_rows": int(len(te)), "n_periods_scored": m["n_periods"],
                  "model_rounds": test_rounds},
         "learned_days_at_test": {"first": L.learned[0], "last": L.learned[-1], "n_days": len(L.learned)},
-        "rounds_per_learned_day": G.ROUNDS_PER_DAY,
+        "rounds_rule": {"early_stopping_days": f"1-{G.ES_LAST_DAY}",  # E2B CHANGE
+                        f"day_{G.ES_LAST_DAY}_count": [s for s in L.steps[first_step:]  # E2B CHANGE
+                                                       if s["kind"] == "validation_day"][G.ES_LAST_DAY - 1]["rounds_added"]},  # E2B CHANGE
         "steps": steps,
         "base_score": L.base_score,
         "xgb_params": {**L.params, "custom_metric": C.ES_METRIC},

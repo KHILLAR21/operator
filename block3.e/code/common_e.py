@@ -1,5 +1,7 @@
 """Block 3.e - shared inputs, settings and wiring.
 
+E2B CHANGE: block3.e2b = block3.e1b with rounds picked by early stopping (ES_LAST_DAY; lines marked "E2B CHANGE").
+
 Block 3.e is Path 1's XGBoost regime model (4 regimes, multi:softprob, Path 1 params and class weights,
 33 market + ATM +-15 chain features) trained as ONE model that walks forward through time:
 
@@ -40,15 +42,16 @@ ATM15_DIR = ROOT / "output" / "block3_no_vega_atm15_2026-10-15"         # Path 1
 CHAIN_DIR = ROOT / "mlmodel" / "output" / "block3_no_vega_all_strikes_2026-10-14"   # chain.py
 
 # ---------------------------------------------------------------- outputs ---
-RESULTS = BASE / "results_e1b"          # fold_01 .. fold_NN (model, predictions, periods, record) + pooled
-PATH_NAME = "block3.e1b"
+RESULTS = BASE / "results_e2b"          # fold_01 .. fold_NN (model, predictions, periods, record) + pooled  # E2B CHANGE
+PATH_NAME = "block3.e2b"  # E2B CHANGE
 
 # ---------------------------------------------------------------- settings ---
 WINDOW = 20                             # Block 2 label window (unchanged)
 INIT_MONTHS = 4                         # fold 1 learns the first 4 calendar months of the calendar
 VAL_DAYS = 30                           # validation: 30 trading days, one day at a time
 TEST_DAYS = 30                          # test: 30 trading days, predict only
-ROUNDS_PER_DAY = 3                      # e1 (fixed rounds): rounds added for every newly learned day
+ES_LAST_DAY = 20                        # E2B CHANGE: validation days 1-20 pick their rounds by early stopping;  # E2B CHANGE
+                                        # days 21-30 each add day 20's count (its exam was 10 days)  # E2B CHANGE
 BATCH_DAYS = 10                         # days per DataIter batch (Path 1 default; speed only)
 
 if str(ROOT) not in sys.path:
