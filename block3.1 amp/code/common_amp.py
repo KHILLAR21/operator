@@ -1,4 +1,4 @@
-"""Block 3.b1 - shared inputs and original-code wiring for the 4-regime softmax model (summed binary loss).  # B1 CHANGE
+"""Block 3.b2 - shared inputs and wiring for the 4-regime softmax model (summed binary loss) + class weights.  # B2 CHANGE
 
 Block 3.b1 = Block 3.1 AMP turned back into ONE 4-regime model: softmax probabilities, trained on the summed      # B1 CHANGE
 binary log loss (softbin.py), Block 2 V4 labels, no class weights. The AMP / NOT-AMP helpers further down        # B1 CHANGE
@@ -40,8 +40,8 @@ ATM15_DIR = ROOT / "output" / "block3_no_vega_atm15_2026-10-15"         # Path 1
 CHAIN_DIR = ROOT / "mlmodel" / "output" / "block3_no_vega_all_strikes_2026-10-14"   # chain.py
 
 # ---------------------------------------------------------------- outputs ---
-RESULTS = BASE / "results_b1"           # fold_01 .. fold_15 (model, predictions, periods, record) + pooled  # B1 CHANGE
-EVALUATION = BASE / "evaluation_b1"     # pooled + per-fold evaluation                                     # B1 CHANGE
+RESULTS = BASE / "results_b2"           # fold_01 .. fold_15 (model, predictions, periods, record) + pooled  # B2 CHANGE
+EVALUATION = BASE / "evaluation_b2"     # pooled + per-fold evaluation  # B2 CHANGE
 
 # ---------------------------------------------------------------- settings ---
 WINDOW = 20                             # Block 2 label window (unchanged)

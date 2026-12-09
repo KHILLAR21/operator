@@ -1,4 +1,11 @@
-"""Block 3.b1 - ONE 4-regime softmax model trained on the summed binary log loss, Block 2 V4 labels.          # B1 CHANGE
+"""Block 3.b2 - block3.b1 with Path 1's inverse-frequency class weights.  # B2 CHANGE
+
+B2 CHANGE (lines marked "B2 CHANGE"; everything else is block3.b1, unchanged):  # B2 CHANGE
+  weights      core/block3_model/train.py class_weights() on the 4-class target, exactly as Path 1 (each regime  # B2 CHANGE
+               carries equal total weight); the starting score uses the weighted shares (25% each); outputs in  # B2 CHANGE
+               results_b2/, evaluation_b2/; early stopping stays unweighted, as Path 1.  # B2 CHANGE
+
+Block 3.b1 description (still valid except the weights):  # B2 CHANGE
 
 B1 CHANGES (lines marked "B1 CHANGE"; everything else is Block 3.1 AMP, unchanged):                           # B1 CHANGE
   a. target     the 4 Block 2 regimes (Path 1 encoding, D.encode), not AMP / NOT-AMP                         # B1 CHANGE
@@ -87,8 +94,9 @@ class Days:
 
 class DayIter(xgb.DataIter):
     def __init__(self, days: Days, dates: list[str], y: dict | None, batch_days: int,
-                 feats: list[str], cache_prefix: str | None = None):
+                 feats: list[str], cache_prefix: str | None = None, w: dict | None = None):  # B2 CHANGE
         self.days, self.y, self.feats = days, y, feats
+        self.w = w  # B2 CHANGE
         self.batches = [dates[i:i + batch_days] for i in range(0, len(dates), batch_days)]
         self.i = 0
         super().__init__(release_data=True, cache_prefix=cache_prefix)
@@ -101,6 +109,8 @@ class DayIter(xgb.DataIter):
         kw = {}
         if self.y is not None:
             kw["label"] = np.concatenate([self.y[d] for d in ds])    # AMP CHANGE: no weight (no class weights)
+        if self.w is not None:  # B2 CHANGE
+            kw["weight"] = np.concatenate([self.w[d] for d in ds])  # B2 CHANGE
         input_data(data=X, feature_names=self.feats, **kw)
         self.i += 1
         return True
@@ -172,8 +182,10 @@ def train_fold(fold: Fold, labels: pd.DataFrame, mk: pd.DataFrame, base_feats: l
     shares = np.bincount(y_tr, minlength=len(C.CLASSES)) / len(y_tr)  # B1 CHANGE
     if not (shares > 0).all():  # B1 CHANGE
         raise RuntimeError(f"fold {fold.idx}: a regime is absent from the training subset {shares}")  # B1 CHANGE
-    start = SB.start_vector(y_tr)  # B1 CHANGE: softmax(start) = shares
+    w = T.class_weights(y_tr)  # B2 CHANGE: Path 1 rule, training subset only
+    start = SB.start_vector(y_tr, T._weights(y_tr, w))  # B2 CHANGE: softmax(start) = weighted shares = 25% each
     y_by = {d: D.encode(g[C.TARGET]) for d, g in tr.groupby("Date", sort=False)}  # B1 CHANGE
+    w_by = {d: T._weights(v, w) for d, v in y_by.items()}  # B2 CHANGE
     scorer = M.SoftBinPeriodScorer(va_all["Date"].to_numpy(), va_all["pos"].to_numpy(),  # B1 CHANGE
                                    D.encode_or_missing(va_all[C.TARGET]))  # B1 CHANGE
 
@@ -184,11 +196,11 @@ def train_fold(fold: Fold, labels: pd.DataFrame, mk: pd.DataFrame, base_feats: l
         shutil.rmtree(cache, ignore_errors=True)
         cache.mkdir(parents=True)
         dtr = xgb.ExtMemQuantileDMatrix(DayIter(days_tr, list(tr_dates), y_by, batch_days, feats,
-                                                cache_prefix=str(cache / "tr")))
+                                                cache_prefix=str(cache / "tr"), w=w_by))  # B2 CHANGE
         dva = xgb.ExtMemQuantileDMatrix(DayIter(days_tr, list(va_dates), None, batch_days, feats,
                                                 cache_prefix=str(cache / "va")), ref=dtr)
     else:
-        dtr = xgb.QuantileDMatrix(DayIter(days_tr, list(tr_dates), y_by, batch_days, feats))
+        dtr = xgb.QuantileDMatrix(DayIter(days_tr, list(tr_dates), y_by, batch_days, feats, w=w_by))  # B2 CHANGE
         dva = xgb.QuantileDMatrix(DayIter(days_tr, list(va_dates), None, batch_days, feats), ref=dtr)
     if dtr.num_row() != len(tr) or dva.num_row() != len(va_all) or dtr.num_col() != len(feats):
         raise RuntimeError("DMatrix shape does not match the frames")
@@ -238,7 +250,7 @@ def train_fold(fold: Fold, labels: pd.DataFrame, mk: pd.DataFrame, base_feats: l
 
     xgb_params = {k: v for k, v in params.items()}
     record = {
-        "fold": fold.idx, "model": "block3.b1 (4-regime softmax, summed binary log loss, no class weights, Block 2 V4 labels)",  # B1 CHANGE
+        "fold": fold.idx, "model": "block3.b2 (4-regime softmax, summed binary log loss, Path 1 class weights, Block 2 V4 labels)",  # B2 CHANGE
         "label_file": str(G.B2_FILE), "manifest_version": manifest["version"], "n_features": len(feats),
         "n_base_features": len(base_feats), "n_chain_features": int(len(cols)), "chain_screen": screen,
         "train": {"start": fold.train_start, "end": fold.train_end, "n_days": len(fold.train_dates),
@@ -250,9 +262,9 @@ def train_fold(fold: Fold, labels: pd.DataFrame, mk: pd.DataFrame, base_feats: l
                  "n_minute_rows": int(len(test_all)), "n_labelled_minutes": int(lab.sum()),
                  "n_periods_scored": m["n_periods"]},
         "target": {"classes": list(C.CLASSES), "loss": "-sum_k [y_k ln p_k + (1-y_k) ln(1-p_k)], p = softmax"},  # B1 CHANGE
-        "class_weights": "none (every training minute weight 1)",
+        "class_weights": {C.CLASSES[i]: round(v, 6) for i, v in w.items()},  # B2 CHANGE
         "base_score": {"vector": [float(v) for v in start], "softmax": [float(v) for v in SB.softmax(start[None])[0]],  # B1 CHANGE
-                       "source": "XGBoost multiclass formula on the training-subset class shares (validation tail "  # B1 CHANGE
+                       "source": "XGBoost multiclass formula on the WEIGHTED training-subset class shares (validation tail "  # B2 CHANGE
                                  "excluded)", "booster_config": saved_bs.tolist()},  # B1 CHANGE
         "train_class_counts": {c: int((y_tr == i).sum()) for i, c in enumerate(C.CLASSES)},  # B1 CHANGE
         "validation_period_counts": {c: int((scorer.y == i).sum()) for i, c in enumerate(C.CLASSES)},  # B1 CHANGE

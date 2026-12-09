@@ -1,5 +1,5 @@
 """Block 3.b1 - evaluation of the pooled walk-forward test predictions of the 4-regime softmax model.  # B1 CHANGE
-(block3.b1: reads results_b1/, writes evaluation_b1/; scores are 4-class, plus the summed binary log loss.)  # B1 CHANGE
+(block3.b2: reads results_b2/, writes evaluation_b2/; scores are 4-class, plus the summed binary log loss.)  # B2 CHANGE
 
 Reads results/fold_*/fold_record.json, results/periods_all_folds.parquet and results/predictions_all_folds.parquet
 and writes, under "block3.1 amp/evaluation":
@@ -66,7 +66,7 @@ def main() -> None:
     table = by_fold(records)
     table.to_csv(out / "by_fold.csv", index=False)
     summary = {
-        "model": "block3.b1 (4-regime softmax, summed binary log loss, no class weights, Block 2 V4 labels)",  # B1 CHANGE
+        "model": "block3.b2 (4-regime softmax, summed binary log loss, Path 1 class weights, Block 2 V4 labels)",  # B2 CHANGE
         "folds": [int(r["fold"]) for r in records],
         "test_span": {"start": str(preds["Date"].min()), "end": str(preds["Date"].max()),
                       "n_days": int(preds["Date"].nunique())},
