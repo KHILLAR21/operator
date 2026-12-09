@@ -1,6 +1,7 @@
 """Block 3.e - shared inputs, settings and wiring.
 
 E2B CHANGE: block3.e2b = block3.e1b with rounds picked by early stopping (ES_LAST_DAY; lines marked "E2B CHANGE").
+E2C CHANGE: block3.e2c = block3.e2b + time weights (HALF_LIFE_DAYS, time_weights; lines marked "E2C CHANGE").
 
 Block 3.e is Path 1's XGBoost regime model (4 regimes, multi:softprob, Path 1 params and class weights,
 33 market + ATM +-15 chain features) trained as ONE model that walks forward through time:
@@ -42,8 +43,8 @@ ATM15_DIR = ROOT / "output" / "block3_no_vega_atm15_2026-10-15"         # Path 1
 CHAIN_DIR = ROOT / "mlmodel" / "output" / "block3_no_vega_all_strikes_2026-10-14"   # chain.py
 
 # ---------------------------------------------------------------- outputs ---
-RESULTS = BASE / "results_e2b"          # fold_01 .. fold_NN (model, predictions, periods, record) + pooled  # E2B CHANGE
-PATH_NAME = "block3.e2b"  # E2B CHANGE
+RESULTS = BASE / "results_e2c"          # fold_01 .. fold_NN (model, predictions, periods, record) + pooled  # E2C CHANGE
+PATH_NAME = "block3.e2c"  # E2C CHANGE
 
 # ---------------------------------------------------------------- settings ---
 WINDOW = 20                             # Block 2 label window (unchanged)
@@ -53,10 +54,12 @@ TEST_DAYS = 30                          # test: 30 trading days, predict only
 ES_LAST_DAY = 20                        # E2B CHANGE: validation days 1-20 pick their rounds by early stopping;  # E2B CHANGE
                                         # days 21-30 each add day 20's count (its exam was 10 days)  # E2B CHANGE
 BATCH_DAYS = 10                         # days per DataIter batch (Path 1 default; speed only)
+HALF_LIFE_DAYS = 250                    # E2C CHANGE: time weight halves every 250 trading days (Path 1.1)
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))                       # `core` = Operator/core (as the original did)
 
+import numpy as np  # noqa: E402  # E2C CHANGE
 import pandas as pd  # noqa: E402
 
 from core.block3_model import config as C  # noqa: E402
@@ -110,6 +113,17 @@ def matched_dates() -> list[str]:
 
 def patch_core() -> None:
     C.LABEL_WINDOW = WINDOW
+
+
+def time_weights(dates: list[str], half_life: float = HALF_LIFE_DAYS) -> dict[str, float]:  # E2C CHANGE
+    """Path 1.1's time weight (its common11.py, unchanged) of every learned day: 0.5 ** (age / half_life),  # E2C CHANGE
+    age = trading days before the newest learned day (newest = 0), scaled to an average of 1 over the days."""  # E2C CHANGE
+    dates = list(dates)  # E2C CHANGE
+    if dates != sorted(dates) or len(set(dates)) != len(dates):  # E2C CHANGE
+        raise RuntimeError("learned dates must be unique and in date order")  # E2C CHANGE
+    age = np.arange(len(dates) - 1, -1, -1, dtype=float)  # E2C CHANGE
+    w = 0.5 ** (age / half_life)  # E2C CHANGE
+    return dict(zip(dates, w / w.mean()))  # E2C CHANGE
 
 
 def baseline_features() -> list[str]:

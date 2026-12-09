@@ -1,4 +1,7 @@
-"""Block 3.e2b - one XGBoost model walking forward: daily validation learning, rounds NOT fixed: every learned  # E2B CHANGE
+"""Block 3.e2c - block3.e2b with time weights: every learned minute weighs Path 1 class weight x time weight  # E2C CHANGE
+0.5 ** (age / 250), age = trading days before the newest learned day (common_e.time_weights).  # E2C CHANGE
+
+Block 3.e2b: one XGBoost model walking forward: daily validation learning, rounds NOT fixed: every learned  # E2B CHANGE
 day's rounds are picked by Path 1's early stopping on the validation days not learned yet; new trees learn ALL  # E2B CHANGE
 days learned so far with equal weight (Path 1 class weights only).  # E2B CHANGE
 
@@ -138,6 +141,7 @@ class Learner:
         self.steps: list[dict] = []
         self.base_score: list[float] | None = None
         self.class_w: dict[int, float] = {}
+        self.time_w: dict[str, float] = {}  # E2C CHANGE
         self.params = dict(C.XGB_PARAMS)
         self.params.pop("eval_metric", None)
         self.params["disable_default_eval_metric"] = 1
@@ -147,10 +151,11 @@ class Learner:
         return 0 if self.booster is None else self.booster.num_boosted_rounds()
 
     def weights(self, dates: list[str]) -> dict[str, np.ndarray]:
-        """Minute weights of the learned days: Path 1 class weights from ALL learned minutes."""
+        """Minute weights of the learned days: Path 1 class weights from ALL learned minutes x time weight."""  # E2C CHANGE
         y = np.concatenate([self.y_by[d] for d in dates])
         self.class_w = T.class_weights(y)
-        return {d: T._weights(self.y_by[d], self.class_w) for d in dates}
+        self.time_w = G.time_weights(dates)  # E2C CHANGE: recomputed every step, the newest learned day has age 0
+        return {d: T._weights(self.y_by[d], self.class_w) * self.time_w[d] for d in dates}  # E2C CHANGE
 
     def _add(self, new_dates: list[str]) -> None:
         new_dates = list(new_dates)
@@ -178,6 +183,9 @@ class Learner:
              "learned_first": self.learned[0], "learned_last": self.learned[-1], "n_learned_days": len(self.learned),
              "rounds_before": before, "rounds_added": self.n_rounds - before, "rounds_after": self.n_rounds,
              "class_weights": {C.CLASSES[i]: round(v, 6) for i, v in self.class_w.items()},
+             "time_weight_newest_oldest": ([round(self.time_w[self.learned[-1]], 6),  # E2C CHANGE
+                                            round(self.time_w[self.learned[0]], 6)]  # E2C CHANGE
+                                           if self.learned[-1] in self.time_w else None),  # E2C CHANGE
              "seconds": round(time.time() - t0, 1), **extra}
         self.steps.append(s)
         return s
@@ -303,7 +311,8 @@ def run_fold(fold: PL.EFold, L: Learner, manifest: dict) -> dict:
         "fold": fold.idx, "path": G.PATH_NAME,
         "model": "Path 1 XGBoost (multi:softprob, Path 1 params + class weights) carried through all folds; "
                  "validation learned day by day, rounds by early stopping on the unlearned validation days "  # E2B CHANGE
-                 f"(days 1-{G.ES_LAST_DAY}), then day {G.ES_LAST_DAY}'s count; all learned days weighted equally",  # E2B CHANGE
+                 f"(days 1-{G.ES_LAST_DAY}), then day {G.ES_LAST_DAY}'s count; learned days weighted by class weight x time "  # E2C CHANGE
+                 f"weight (half-life {G.HALF_LIFE_DAYS} trading days)",  # E2C CHANGE
         "label_file": str(G.B2_FILE), "manifest_version": manifest["version"], "n_features": len(manifest["included"]),
         "n_base_features": manifest["n_base"], "n_chain_features": manifest["n_chain"],
         "chain_screen": manifest["chain_screen"],
