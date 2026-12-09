@@ -1,7 +1,8 @@
-"""Block 3.1 AMP - shared inputs, original-code wiring and the AMP / NOT-AMP target.
+"""Block 3.b1 - shared inputs and original-code wiring for the 4-regime softmax model (summed binary loss).  # B1 CHANGE
 
-Block 3.1 AMP = Path 1 (Operator/output/block3_no_vega_atm15_2026-10-15/run_atm15.py) turned into a binary
-model: AMPLIFICATION = 1, STICKY / SLOW_TREND / UNCERTAIN = 0, trained on the Block 2 V4 labels.
+Block 3.b1 = Block 3.1 AMP turned back into ONE 4-regime model: softmax probabilities, trained on the summed      # B1 CHANGE
+binary log loss (softbin.py), Block 2 V4 labels, no class weights. The AMP / NOT-AMP helpers further down        # B1 CHANGE
+(POSITIVE, encode_amp, encode_amp_or_missing, two_col) are kept from the parent but not used by block3.b1.       # B1 CHANGE
 
 Nothing is copied from the Operator project. Every input is read where it lives, and the original model code is
 imported from where it lives, unchanged:
@@ -39,8 +40,8 @@ ATM15_DIR = ROOT / "output" / "block3_no_vega_atm15_2026-10-15"         # Path 1
 CHAIN_DIR = ROOT / "mlmodel" / "output" / "block3_no_vega_all_strikes_2026-10-14"   # chain.py
 
 # ---------------------------------------------------------------- outputs ---
-RESULTS = BASE / "results"              # fold_01 .. fold_15 (model, predictions, periods, record) + pooled files
-EVALUATION = BASE / "evaluation"        # pooled + per-fold evaluation
+RESULTS = BASE / "results_b1"           # fold_01 .. fold_15 (model, predictions, periods, record) + pooled  # B1 CHANGE
+EVALUATION = BASE / "evaluation_b1"     # pooled + per-fold evaluation                                     # B1 CHANGE
 
 # ---------------------------------------------------------------- settings ---
 WINDOW = 20                             # Block 2 label window (unchanged)
@@ -49,8 +50,8 @@ WINDOW = 20                             # Block 2 label window (unchanged)
 POSITIVE = "AMPLIFICATION"              # y = 1
 NEGATIVE = "NOT_AMP"                    # y = 0  (STICKY, SLOW_TREND, UNCERTAIN)
 BIN_CLASSES = (NEGATIVE, POSITIVE)      # code 0, 1
-OBJECTIVE = "binary:logistic"
-ES_METRIC = "period_binary_logloss"     # early-stopping metric name reported by XGBoost
+OBJECTIVE = "multi:softprob"            # prediction link = softmax; the GRADIENTS come from softbin.objective  # B1 CHANGE
+ES_METRIC = "period_sum_binary_logloss" # early-stopping metric name reported by XGBoost                       # B1 CHANGE
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))                       # `core` = Operator/core (as the original did)

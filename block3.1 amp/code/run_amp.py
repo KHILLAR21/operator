@@ -1,4 +1,14 @@
-"""Block 3.1 AMP - Path 1 walk-forward as a binary AMP / NOT-AMP model, on the Block 2 V4 labels.
+"""Block 3.b1 - ONE 4-regime softmax model trained on the summed binary log loss, Block 2 V4 labels.          # B1 CHANGE
+
+B1 CHANGES (lines marked "B1 CHANGE"; everything else is Block 3.1 AMP, unchanged):                           # B1 CHANGE
+  a. target     the 4 Block 2 regimes (Path 1 encoding, D.encode), not AMP / NOT-AMP                         # B1 CHANGE
+  b. model      num_class 4, prediction link softmax (multi:softprob), GRADIENTS from softbin.objective:       # B1 CHANGE
+                L = -sum_k [y_k ln p_k + (1-y_k) ln(1-p_k)], p = softmax(scores); no class weights            # B1 CHANGE
+  c. start      base_score = XGBoost's multiclass starting-score vector from the training-subset shares        # B1 CHANGE
+  d. ES metric  the same summed binary log loss on the validation periods (metrics_amp.py, unweighted)         # B1 CHANGE
+  e. outputs    Path 1's 4-class minute_output / period_frame; results_b1/, evaluation_b1/                    # B1 CHANGE
+
+Block 3.1 AMP description (folds, features, data container, validation and Block 4 lines still apply):         # B1 CHANGE
 
 Copy of Path 1 (Operator/output/block3_no_vega_atm15_2026-10-15/run_atm15.py). Everything is the original's
 (features: 33 Block 1 market features + ATM +-15 chain block with the per-fold training-window screen; folds,
@@ -36,6 +46,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common_amp as G  # noqa: E402  (paths, original code wiring, loaders, AMP encoding)
 import metrics_amp as M  # noqa: E402
+import softbin as SB  # noqa: E402  # B1 CHANGE
 
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
@@ -45,6 +56,7 @@ from core.block3_model import config as C  # noqa: E402
 from core.block3_model import dataset as D  # noqa: E402
 from core.block3_model import features as F  # noqa: E402
 from core.block3_model import predict as P  # noqa: E402
+from core.block3_model import train as T  # noqa: E402  # B1 CHANGE: Path 1 minute_output, period_frame
 from core.block3_model.folds import Fold, make_folds, val_split, validate_folds  # noqa: E402
 
 A, CH = G.A, G.CH
@@ -98,12 +110,12 @@ class DayIter(xgb.DataIter):
 
 
 def predict_days(booster: xgb.Booster, days: Days, dates: list[str], batch_days: int) -> np.ndarray:
-    """P(AMP) of every minute of `dates`, at the early-stopped iteration."""
+    """The 4 softmax probabilities of every minute of `dates`, at the early-stopped iteration."""  # B1 CHANGE
     out = []
     for i in range(0, len(dates), batch_days):
         X = np.vstack([days.matrix(d) for d in dates[i:i + batch_days]])
         out.append(booster.inplace_predict(X, iteration_range=(0, booster.best_iteration + 1), missing=np.nan))
-    return np.concatenate(out).reshape(-1)
+    return np.concatenate(out).reshape(-1, len(C.CLASSES))  # B1 CHANGE
 
 
 def chain_columns(dates: list[str], lay: CH.Layout) -> tuple[np.ndarray, dict[str, int]]:
@@ -118,18 +130,9 @@ def chain_columns(dates: list[str], lay: CH.Layout) -> tuple[np.ndarray, dict[st
     return keep, {"all_missing_in_training_window": int(allnan.sum()), "constant_in_training_window": int(const.sum())}
 
 
-def minute_output(frame: pd.DataFrame, p_amp: np.ndarray, fold_idx: int) -> pd.DataFrame:
-    """Raw minute P(AMP) + the Block 2 minute label context of each minute."""
-    pred = G.two_col(p_amp).argmax(axis=1)
-    out = frame[["Date", "stamp", "pos", "period"]].copy()
-    out["fold"] = fold_idx
-    out["actual_label"] = frame[C.TARGET].to_numpy(dtype=object)     # 4-class Block 2 label (or None)
-    out["label_reason"] = frame["label_reason"].to_numpy(dtype=object)
-    out["predicted_label"] = [G.BIN_CLASSES[i] for i in pred]
-    out["prob_amp"] = p_amp
-    out["y_true"] = G.encode_amp_or_missing(frame[C.TARGET])         # 1 AMP / 0 NOT-AMP / -1 excluded
-    out["y_pred"] = pred
-    return out
+def minute_output(frame: pd.DataFrame, proba: np.ndarray, fold_idx: int) -> pd.DataFrame:  # B1 CHANGE
+    """Raw minute prob_<regime> x 4 + label context: Path 1's own minute_output, unchanged."""  # B1 CHANGE
+    return T.minute_output(frame, proba, fold_idx)  # B1 CHANGE
 
 
 def train_fold(fold: Fold, labels: pd.DataFrame, mk: pd.DataFrame, base_feats: list[str], lay: CH.Layout,
@@ -161,17 +164,18 @@ def train_fold(fold: Fold, labels: pd.DataFrame, mk: pd.DataFrame, base_feats: l
     days_tr = Days(train_all, base_feats, lay, cols)
     days_te = Days(test_all, base_feats, lay, cols)
 
-    # step 4-5: validation tail; AMP CHANGE: binary target, no class weights, base_score from the training subset
+    # step 4-5: validation tail; B1 CHANGE: 4-class target, no class weights, starting-score vector from the shares
     tr_dates, va_dates = val_split(fold.train_dates)
     tr = train_all[train_all["Date"].isin(tr_dates)]
     va_all = train_all[train_all["Date"].isin(va_dates)]
-    y_tr = G.encode_amp(tr[C.TARGET])
-    base_score = float(y_tr.mean())                                   # AMP share of training-subset minutes
-    if not 0.0 < base_score < 1.0:
-        raise RuntimeError(f"fold {fold.idx}: training subset AMP share {base_score} is not inside (0, 1)")
-    y_by = {d: G.encode_amp(g[C.TARGET]) for d, g in tr.groupby("Date", sort=False)}
-    scorer = M.AmpPeriodScorer(va_all["Date"].to_numpy(), va_all["pos"].to_numpy(),
-                               G.encode_amp_or_missing(va_all[C.TARGET]))
+    y_tr = D.encode(tr[C.TARGET])  # B1 CHANGE
+    shares = np.bincount(y_tr, minlength=len(C.CLASSES)) / len(y_tr)  # B1 CHANGE
+    if not (shares > 0).all():  # B1 CHANGE
+        raise RuntimeError(f"fold {fold.idx}: a regime is absent from the training subset {shares}")  # B1 CHANGE
+    start = SB.start_vector(y_tr)  # B1 CHANGE: softmax(start) = shares
+    y_by = {d: D.encode(g[C.TARGET]) for d, g in tr.groupby("Date", sort=False)}  # B1 CHANGE
+    scorer = M.SoftBinPeriodScorer(va_all["Date"].to_numpy(), va_all["pos"].to_numpy(),  # B1 CHANGE
+                                   D.encode_or_missing(va_all[C.TARGET]))  # B1 CHANGE
 
     # step 6: train on training minutes, early stopping on validation PERIOD binary log loss
     t1 = time.time()
@@ -191,13 +195,12 @@ def train_fold(fold: Fold, labels: pd.DataFrame, mk: pd.DataFrame, base_feats: l
     t_dm = time.time() - t1
     params = dict(C.XGB_PARAMS)
     params.pop("eval_metric", None)
-    params.pop("num_class", None)                                     # AMP CHANGE
-    params["objective"] = G.OBJECTIVE                                 # AMP CHANGE
-    params["base_score"] = base_score                                 # AMP CHANGE
+    params["objective"] = G.OBJECTIVE                                 # B1 CHANGE: num_class 4 kept, softmax link
+    params["base_score"] = SB.as_param(start)                         # B1 CHANGE
     params["disable_default_eval_metric"] = 1
     history: dict = {}
     t2 = time.time()
-    booster = xgb.train(params, dtr, num_boost_round=C.NUM_ROUNDS, evals=[(dva, "val")],
+    booster = xgb.train(params, dtr, num_boost_round=C.NUM_ROUNDS, evals=[(dva, "val")], obj=SB.objective,  # B1 CHANGE
                         custom_metric=M.period_metric(scorer, dva), maximize=False,
                         early_stopping_rounds=C.EARLY_STOPPING_ROUNDS, evals_result=history, verbose_eval=100)
     t_train = time.time() - t2
@@ -205,23 +208,24 @@ def train_fold(fold: Fold, labels: pd.DataFrame, mk: pd.DataFrame, base_feats: l
     if extmem:
         shutil.rmtree(cache, ignore_errors=True)
     val_curve = history["val"][G.ES_METRIC]
-    saved_bs = float(json.loads(booster.save_config())["learner"]["learner_model_param"]["base_score"].strip("[]"))
-    if not np.isclose(saved_bs, base_score, rtol=1e-5):
-        raise RuntimeError(f"booster base_score {saved_bs} != training-subset AMP share {base_score}")
+    saved_bs = np.array([float(v) for v in json.loads(booster.save_config())["learner"]["learner_model_param"]  # B1 CHANGE
+                         ["base_score"].strip("[]").split(",")])  # B1 CHANGE
+    if saved_bs.shape != start.shape or not np.allclose(saved_bs, start, rtol=1e-6, atol=1e-7):  # B1 CHANGE
+        raise RuntimeError(f"booster base_score {saved_bs} != starting-score vector {start}")  # B1 CHANGE
 
     val_p = predict_days(booster, days_tr, list(va_dates), batch_days)
-    val_periods = M.period_frame(va_all, val_p)
+    val_periods = T.period_frame(va_all, val_p)  # B1 CHANGE
     val_m = M.period_metrics(val_periods)
-    if not np.isclose(val_m["period_log_loss"], val_curve[booster.best_iteration], atol=1e-4):
-        raise RuntimeError(f"validation re-prediction {val_m['period_log_loss']} != ES curve "
+    if not np.isclose(val_m["period_sum_binary_log_loss"], val_curve[booster.best_iteration], atol=1e-4):  # B1 CHANGE
+        raise RuntimeError(f"validation re-prediction {val_m['period_sum_binary_log_loss']} != ES curve "  # B1 CHANGE
                            f"{val_curve[booster.best_iteration]}")
 
     # step 7: every test minute, then the same period procedure
     p_te = predict_days(booster, days_te, days_te.dates, batch_days)
-    y_te_all = G.encode_amp_or_missing(test_all[C.TARGET])
+    y_te_all = D.encode_or_missing(test_all[C.TARGET])  # B1 CHANGE
     out = minute_output(test_all, p_te, fold.idx)
     out.to_parquet(fold_dir / "predictions.parquet", index=False)
-    test_periods = M.period_frame(test_all, p_te)
+    test_periods = T.period_frame(test_all, p_te)  # B1 CHANGE
     test_periods.insert(2, "fold", fold.idx)
     test_periods.to_parquet(fold_dir / "periods.parquet", index=False)
     m = M.period_metrics(test_periods)
@@ -234,7 +238,7 @@ def train_fold(fold: Fold, labels: pd.DataFrame, mk: pd.DataFrame, base_feats: l
 
     xgb_params = {k: v for k, v in params.items()}
     record = {
-        "fold": fold.idx, "model": "block3.1 amp (Path 1, binary AMP / NOT-AMP, Block 2 V4 labels)",
+        "fold": fold.idx, "model": "block3.b1 (4-regime softmax, summed binary log loss, no class weights, Block 2 V4 labels)",  # B1 CHANGE
         "label_file": str(G.B2_FILE), "manifest_version": manifest["version"], "n_features": len(feats),
         "n_base_features": len(base_feats), "n_chain_features": int(len(cols)), "chain_screen": screen,
         "train": {"start": fold.train_start, "end": fold.train_end, "n_days": len(fold.train_dates),
@@ -245,14 +249,14 @@ def train_fold(fold: Fold, labels: pd.DataFrame, mk: pd.DataFrame, base_feats: l
         "test": {"start": fold.test_start, "end": fold.test_end, "n_days": len(fold.test_dates),
                  "n_minute_rows": int(len(test_all)), "n_labelled_minutes": int(lab.sum()),
                  "n_periods_scored": m["n_periods"]},
-        "target": {"positive": G.POSITIVE, "negative": f"{G.NEGATIVE} = " + " / ".join(
-                   c for c in C.CLASSES if c != G.POSITIVE)},
+        "target": {"classes": list(C.CLASSES), "loss": "-sum_k [y_k ln p_k + (1-y_k) ln(1-p_k)], p = softmax"},  # B1 CHANGE
         "class_weights": "none (every training minute weight 1)",
-        "base_score": {"value": base_score, "source": "AMP share of the training-subset minutes (validation tail "
-                                                      "excluded)", "booster_config": saved_bs},
-        "train_class_counts": {G.NEGATIVE: int((y_tr == 0).sum()), G.POSITIVE: int((y_tr == 1).sum())},
-        "validation_period_counts": {G.NEGATIVE: int((scorer.y == 0).sum()), G.POSITIVE: int((scorer.y == 1).sum())},
-        "xgb_params": {**xgb_params, "custom_metric": G.ES_METRIC},
+        "base_score": {"vector": [float(v) for v in start], "softmax": [float(v) for v in SB.softmax(start[None])[0]],  # B1 CHANGE
+                       "source": "XGBoost multiclass formula on the training-subset class shares (validation tail "  # B1 CHANGE
+                                 "excluded)", "booster_config": saved_bs.tolist()},  # B1 CHANGE
+        "train_class_counts": {c: int((y_tr == i).sum()) for i, c in enumerate(C.CLASSES)},  # B1 CHANGE
+        "validation_period_counts": {c: int((scorer.y == i).sum()) for i, c in enumerate(C.CLASSES)},  # B1 CHANGE
+        "xgb_params": {**xgb_params, "custom_objective": "softbin.objective", "custom_metric": G.ES_METRIC},  # B1 CHANGE
         "num_boost_round": C.NUM_ROUNDS, "early_stopping_rounds": C.EARLY_STOPPING_ROUNDS,
         "early_stopping_metric": {"name": G.ES_METRIC, "class_weighted": False,
                                   "best_value": float(val_curve[booster.best_iteration]),
@@ -267,7 +271,7 @@ def train_fold(fold: Fold, labels: pd.DataFrame, mk: pd.DataFrame, base_feats: l
     }
     (fold_dir / "fold_record.json").write_text(json.dumps(record, indent=2, default=str), encoding="utf-8")
     print(f"  {M.fold_line(fold.idx, f'{fold.test_start}..{fold.test_end}', m)}  best_it={booster.best_iteration}"
-          f"  base_score={base_score:.4f}  feats={len(feats)}  dm={t_dm:.0f}s train={t_train:.0f}s"
+          f"  start_shares={np.round(shares, 3).tolist()}  feats={len(feats)}  dm={t_dm:.0f}s train={t_train:.0f}s"  # B1 CHANGE
           f"  rss={rss_gb():.2f}GB", flush=True)
     return record
 
