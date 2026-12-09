@@ -1,0 +1,117 @@
+"""Block 3.e - shared inputs, settings and wiring.
+
+Block 3.e is Path 1's XGBoost regime model (4 regimes, multi:softprob, Path 1 params and class weights,
+33 market + ATM +-15 chain features) trained as ONE model that walks forward through time:
+
+    fold 1   learn the first 4 calendar months (all of it, no validation tail)
+             validation: 30 trading days, one day at a time (predict the day, then learn it)
+             test:       next 30 trading days, predict only (no embargo anywhere)
+    fold k+1 keep the trees, learn fold k's 30 test days, then 30 validation days + 30 test days as above
+
+Nothing is copied from the Operator project. Every input is read where it lives, and the original model code is
+imported from where it lives, unchanged:
+
+    Operator/core/block3_model, core/block4_state (period scoring only)     dataset, weights, period log loss
+    Operator/mlmodel/output/block3_no_vega_all_strikes_2026-10-14/chain.py    chain layout + dense day matrix
+    Operator/output/block3_no_vega_atm15_2026-10-15/atm15.py                  ATM +-15 layout + cache reader
+
+The loaders below are copied verbatim from block3.b2's common_amp.py (themselves verbatim from the original
+common.py); only the file locations are spelled out. B2_FILE is the Block 2 V4 label file.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True          # never write __pycache__ into the original folders
+
+HERE = Path(__file__).resolve().parent                  # .../block3.e/code
+BASE = HERE.parent                                      # .../block3.e
+ROOT = BASE.parent / "Operator"                         # Operator project root
+
+# ---------------------------------------------------------------- inputs (read only) ---
+B1_FILE = ROOT / "output" / "block1" / "market_2021-07-01_2026-10-09.parquet"
+B2_FILE = ROOT / "xgb_retrain_V4" / "data" / "block2" / "V4" / "minute_by_minute_2021-06-01_2026-10-09.parquet"
+BASELINE = ROOT / "output" / "block3_no_vega_exp_2026-10-14"            # 33-feature list
+ATM15_DIR = ROOT / "output" / "block3_no_vega_atm15_2026-10-15"         # Path 1: atm15.py, atm15_cache/
+CHAIN_DIR = ROOT / "mlmodel" / "output" / "block3_no_vega_all_strikes_2026-10-14"   # chain.py
+
+# ---------------------------------------------------------------- outputs ---
+RESULTS = BASE / "results_e1b"          # fold_01 .. fold_NN (model, predictions, periods, record) + pooled
+PATH_NAME = "block3.e1b"
+
+# ---------------------------------------------------------------- settings ---
+WINDOW = 20                             # Block 2 label window (unchanged)
+INIT_MONTHS = 4                         # fold 1 learns the first 4 calendar months of the calendar
+VAL_DAYS = 30                           # validation: 30 trading days, one day at a time
+TEST_DAYS = 30                          # test: 30 trading days, predict only
+ROUNDS_PER_DAY = 3                      # e1 (fixed rounds): rounds added for every newly learned day
+BATCH_DAYS = 10                         # days per DataIter batch (Path 1 default; speed only)
+
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))                       # `core` = Operator/core (as the original did)
+
+import pandas as pd  # noqa: E402
+
+from core.block3_model import config as C  # noqa: E402
+from core.block3_model import dataset as D  # noqa: E402
+
+
+def _load(name: str, path: Path):
+    """Import an original module from its own file, under its original name."""
+    if name in sys.modules:
+        return sys.modules[name]
+    if not path.exists():
+        raise FileNotFoundError(f"original code not found: {path}")
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+CH = _load("chain", CHAIN_DIR / "chain.py")     # loaded first, so atm15's own `import chain` gets this module
+A = _load("atm15", ATM15_DIR / "atm15.py")       # A.CACHE = output/block3_no_vega_atm15_2026-10-15/atm15_cache
+
+
+# ------------------------------------------------- loaders: verbatim from block3.b2 common_amp.py ---
+def market_frame(columns: list[str] | None = None) -> pd.DataFrame:
+    df = pd.read_parquet(B1_FILE, columns=columns)
+    if df.duplicated(subset=D.KEY).any():
+        raise RuntimeError(f"{B1_FILE.name}: duplicate Date+stamp rows")
+    return df.sort_values(D.KEY, kind="mergesort").reset_index(drop=True)
+
+
+def load_block2_labels() -> pd.DataFrame:
+    df = pd.read_parquet(B2_FILE, columns=["Date", "stamp", "regime", "minute_status_30", "reason"])
+    if not df["stamp"].str.fullmatch(r"\d{2}:\d{2}").all():
+        raise RuntimeError(f"{B2_FILE.name}: unexpected stamp format")
+    df["stamp"] = df["stamp"] + ":00"                       # Block 2 writes HH:MM, Block 1 HH:MM:SS
+    df = df.rename(columns={"regime": "regime_label", "minute_status_30": "label_status", "reason": "label_reason"})
+    for c in ("regime_label", "label_reason", "label_status"):
+        df[c] = df[c].astype(object).where(df[c].notna(), None)
+    df["label_window"] = WINDOW
+    if df.duplicated(subset=D.KEY).any():
+        raise RuntimeError(f"{B2_FILE.name}: more than one label row for a Date x stamp")
+    return df
+
+
+def matched_dates() -> list[str]:
+    b1 = set(pd.read_parquet(B1_FILE, columns=["Date"])["Date"])
+    b2 = set(pd.read_parquet(B2_FILE, columns=["Date"])["Date"])
+    return sorted(b1 & b2)
+
+
+def patch_core() -> None:
+    C.LABEL_WINDOW = WINDOW
+
+
+def baseline_features() -> list[str]:
+    """The baseline's 33 manifest features (identical in every baseline fold)."""
+    sets = {tuple(json.loads(p.read_text())["included"]) for p in sorted(BASELINE.glob("fold_*/feature_manifest.json"))}
+    if len(sets) != 1:
+        raise RuntimeError("baseline folds disagree on the feature list")
+    return list(sets.pop())
