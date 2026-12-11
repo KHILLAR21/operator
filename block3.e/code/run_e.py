@@ -1,4 +1,6 @@
-"""v3.e2c.13 - block3.e2c with Path 1.13's 30-minute rolling smoother (early-stopping score and reports); training unchanged  # V3 CHANGE (smoother)
+"""v3.e2c.133 - v3.e2c.13 with the log loss over 10-minute periods (early stopping and reports, 30-minute report kept; smoother: 30-minute rolling (Path 1.13)); training unchanged  # V3 CHANGE (period)
+
+v3.e2c.13 - block3.e2c with Path 1.13's 30-minute rolling smoother (early-stopping score and reports); training unchanged  # V3 CHANGE (smoother)
 
 Block 3.e2c - block3.e2b with time weights: every learned minute weighs Path 1 class weight x time weight  # E2C CHANGE
 0.5 ** (age / 250), age = trading days before the newest learned day (common_e.time_weights).  # E2C CHANGE
@@ -58,6 +60,7 @@ from core.block3_model import features as F  # noqa: E402
 from core.block3_model import predict as P  # noqa: E402
 from mlmodelpaths.rolling_core import train as T  # noqa: E402  # V3 CHANGE (smoother): period_frame with the rolling smoother
 from mlmodelpaths.rolling_core import periods as P4  # noqa: E402  # V3 CHANGE (smoother): rolling smoother (period smoothing + period log loss only)
+from mlmodelpaths.scoring_core import periods as SP  # noqa: E402  # V3 CHANGE (period): N-minute periods (Path 1.112's code)
 
 A, CH = G.A, G.CH
 OUT = G.RESULTS
@@ -215,20 +218,20 @@ class Learner:
         dtr = self._matrix(self.learned, y=True)
         dex = self._matrix(list(exam_dates), y=False, ref=dtr, tag="exam")
         ex = self.days.rows(list(exam_dates))
-        scorer = P4.PeriodScorer(ex["Date"].to_numpy(), ex["pos"].to_numpy(), D.encode_or_missing(ex[C.TARGET]),
-                                 class_weight=self.class_w)
+        scorer = SP.FamilyScorer(P4, ex["Date"].to_numpy(), ex["pos"].to_numpy(),  # V3 CHANGE (period): N-minute periods,
+                                 D.encode_or_missing(ex[C.TARGET]), {G.ES_NAME: G.SCORE_MINUTES})  # V3 CHANGE (period): unweighted (Path 1)
         start_value = None  # E2B CHANGE: the exam score of the model before this step (0 new rounds)
         if self.booster is not None:  # E2B CHANGE
             p0 = self.booster.predict(dex, iteration_range=(0, before))  # E2B CHANGE
-            start_value = float(scorer.log_loss(p0.reshape(-1, len(C.CLASSES)), weighted=C.ES_CLASS_WEIGHTED))  # E2B CHANGE
+            start_value = float(scorer.log_losses(p0.reshape(-1, len(C.CLASSES)))[0][1])  # E2B CHANGE  # V3 CHANGE (period)
         history: dict = {}
         booster = xgb.train(self.params, dtr, num_boost_round=C.NUM_ROUNDS, evals=[(dex, "val")],
-                            custom_metric=T.period_metric(scorer, dex), maximize=False,
+                            custom_metric=scorer.metric(dex), maximize=False,  # V3 CHANGE (period)
                             early_stopping_rounds=C.EARLY_STOPPING_ROUNDS, evals_result=history,
                             verbose_eval=100, xgb_model=self.booster)
         del dtr, dex
         shutil.rmtree(self.cache_dir, ignore_errors=True)
-        curve = history["val"][C.ES_METRIC]
+        curve = history["val"][G.ES_NAME]  # V3 CHANGE (period)
         best = int(booster.best_iteration)                    # absolute round index (0-based)
         if start_value is None or curve[best - before] < start_value:  # E2B CHANGE
             self.booster = booster[:best + 1]                 # drop the patience rounds after the best one
@@ -238,7 +241,7 @@ class Learner:
                             exam_first=exam_dates[0], exam_last=exam_dates[-1], n_exam_days=len(exam_dates),
                             max_rounds=C.NUM_ROUNDS, patience=C.EARLY_STOPPING_ROUNDS,
                             rounds_evaluated=len(curve), best_value=float(curve[best - before]),
-                            n_exam_periods=scorer.n_periods)
+                            n_exam_periods=scorer.n_periods(G.ES_NAME))  # V3 CHANGE (period)
 
     def predict(self, date: str) -> np.ndarray:
         """The 4 probabilities of every minute of `date` with every round of the current model."""
@@ -273,14 +276,16 @@ def walk_fold(fold: PL.EFold, L: Learner) -> tuple[dict[str, np.ndarray], dict[s
     return val_p, test_p, test_rounds
 
 
-def score(frame: pd.DataFrame, proba: np.ndarray) -> tuple[pd.DataFrame, dict, dict]:
+def score(frame: pd.DataFrame, proba: np.ndarray) -> tuple[pd.DataFrame, dict, dict, pd.DataFrame, dict]:  # V3 CHANGE (period)
     """Path 1's test scoring: 30-minute periods (EWMA, reset per session) + minute metrics."""
-    periods = T.period_frame(frame, proba)
-    m = P4.period_metrics(periods)
+    periods = SP.period_frame(P4, frame, proba, G.SCORE_MINUTES, C.TARGET)  # V3 CHANGE (period): N-minute periods
+    m = SP.period_metrics(P4, periods, G.SCORE_MINUTES)  # V3 CHANGE (period)
+    periods30 = T.period_frame(frame, proba)  # V3 CHANGE (period): the 30-minute report, kept for comparison
+    m30 = P4.period_metrics(periods30)  # V3 CHANGE (period)
     y = D.encode_or_missing(frame[C.TARGET])
     lab = y >= 0
     m_minute = E.metrics(y[lab], proba[lab].argmax(axis=1), proba[lab])
-    return periods, m, m_minute
+    return periods, m, m_minute, periods30, m30  # V3 CHANGE (period)
 
 
 def run_fold(fold: PL.EFold, L: Learner, manifest: dict) -> dict:
@@ -297,12 +302,16 @@ def run_fold(fold: PL.EFold, L: Learner, manifest: dict) -> dict:
     p_te = np.vstack([test_p[d] for d in fold.test_dates])
     T.minute_output(va, p_va, fold.idx).to_parquet(fold_dir / "validation_predictions.parquet", index=False)
     T.minute_output(te, p_te, fold.idx).to_parquet(fold_dir / "predictions.parquet", index=False)
-    va_periods, val_m, val_minute = score(va, p_va)
-    te_periods, m, m_minute = score(te, p_te)
+    va_periods, val_m, val_minute, va_periods30, val_m30 = score(va, p_va)  # V3 CHANGE (period)
+    te_periods, m, m_minute, te_periods30, m30 = score(te, p_te)  # V3 CHANGE (period)
     va_periods.insert(2, "fold", fold.idx)
     te_periods.insert(2, "fold", fold.idx)
-    va_periods.to_parquet(fold_dir / "validation_periods.parquet", index=False)
-    te_periods.to_parquet(fold_dir / "periods.parquet", index=False)
+    va_periods30.insert(2, "fold", fold.idx)  # V3 CHANGE (period)
+    te_periods30.insert(2, "fold", fold.idx)  # V3 CHANGE (period)
+    va_periods.to_parquet(fold_dir / f"validation_periods_{G.SCORE_MINUTES}min.parquet", index=False)  # V3 CHANGE (period)
+    te_periods.to_parquet(fold_dir / f"periods_{G.SCORE_MINUTES}min.parquet", index=False)  # V3 CHANGE (period)
+    va_periods30.to_parquet(fold_dir / "validation_periods.parquet", index=False)  # V3 CHANGE (period): 30-minute
+    te_periods30.to_parquet(fold_dir / "periods.parquet", index=False)  # V3 CHANGE (period): 30-minute
 
     L.booster.save_model(str(fold_dir / "model.json"))         # the model that predicted the test
     imp = L.booster.get_score(importance_type=C.IMPORTANCE_TYPE)
@@ -333,11 +342,13 @@ def run_fold(fold: PL.EFold, L: Learner, manifest: dict) -> dict:
                                                        if s["kind"] == "validation_day"][G.ES_LAST_DAY - 1]["rounds_added"]},  # E2B CHANGE
         "steps": steps,
         "base_score": L.base_score,
-        "xgb_params": {**L.params, "custom_metric": C.ES_METRIC},
+        "xgb_params": {**L.params, "custom_metric": G.ES_NAME},  # V3 CHANGE (period)
         "num_boost_round": C.NUM_ROUNDS, "early_stopping_rounds": C.EARLY_STOPPING_ROUNDS,
-        "early_stopping_metric": {"name": C.ES_METRIC, "class_weighted": C.ES_CLASS_WEIGHTED},
+        "early_stopping_metric": {"name": G.ES_NAME, "period_minutes": G.SCORE_MINUTES, "class_weighted": False},  # V3 CHANGE (period)
         "seed": C.SEED,
         "validation_period_metrics": val_m, "validation_minute_metrics": val_minute,
+        "scoring_period_minutes": G.SCORE_MINUTES, "metrics_30min": m30,  # V3 CHANGE (period)
+        "validation_period_metrics_30min": val_m30,  # V3 CHANGE (period)
         "metrics": m, "minute_metrics": m_minute,
         "resources": {"seconds_fold": round(time.time() - t0, 1), "peak_rss_gb_process": round(rss_gb(), 2)},
     }
@@ -408,6 +419,8 @@ def resume(L: Learner, folds: list[PL.EFold]) -> int:
 def collect() -> None:
     P.collect_predictions(OUT).to_parquet(OUT / "predictions_all_folds.parquet", index=False)
     P.collect_periods(OUT).to_parquet(OUT / "periods_all_folds.parquet", index=False)
+    pd.concat([pd.read_parquet(p) for p in sorted(OUT.glob(f"fold_*/periods_{G.SCORE_MINUTES}min.parquet"))],  # V3 CHANGE (period)
+              ignore_index=True).to_parquet(OUT / f"periods_{G.SCORE_MINUTES}min_all_folds.parquet", index=False)  # V3 CHANGE (period)
     print("wrote pooled predictions / periods")
 
 
