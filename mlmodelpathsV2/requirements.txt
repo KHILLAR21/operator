@@ -1,0 +1,10 @@
+# mlmodelpathsV2 - exact versions (Python 3.14.4). Every run checks these and refuses to start on any difference.
+numpy==2.5.3
+pandas==3.0.6
+pyarrow==25.0.1
+scikit-learn==1.9.1
+scipy==1.18.1
+xgboost==3.4.1
+# tradeenginemain backtest report / workbook only
+matplotlib==3.11.2
+openpyxl==3.1.5
