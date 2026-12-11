@@ -1,5 +1,7 @@
 """Block 3.e - shared inputs, settings and wiring.
 
+V3 CHANGE (smoother): v3.e2b.13 - block3.e2b with Path 1.13's 30-minute rolling smoother (early-stopping score and reports); training unchanged.
+
 E2B CHANGE: block3.e2b = block3.e1b with rounds picked by early stopping (ES_LAST_DAY; lines marked "E2B CHANGE").
 
 Block 3.e is Path 1's XGBoost regime model (4 regimes, multi:softprob, Path 1 params and class weights,
@@ -42,8 +44,8 @@ ATM15_DIR = ROOT / "output" / "block3_no_vega_atm15_2026-10-15"         # Path 1
 CHAIN_DIR = ROOT / "mlmodel" / "output" / "block3_no_vega_all_strikes_2026-10-14"   # chain.py
 
 # ---------------------------------------------------------------- outputs ---
-RESULTS = BASE / "results_e2b"          # fold_01 .. fold_NN (model, predictions, periods, record) + pooled  # E2B CHANGE
-PATH_NAME = "block3.e2b"  # E2B CHANGE
+RESULTS = BASE / "results_v3_e2b_13"          # fold_01 .. fold_NN + pooled  # V3 CHANGE (smoother)
+PATH_NAME = "v3.e2b.13"  # V3 CHANGE (smoother)
 
 # ---------------------------------------------------------------- settings ---
 WINDOW = 20                             # Block 2 label window (unchanged)
@@ -61,6 +63,9 @@ import pandas as pd  # noqa: E402
 
 from core.block3_model import config as C  # noqa: E402
 from core.block3_model import dataset as D  # noqa: E402
+from mlmodelpaths.rolling_core import configure  # noqa: E402  # V3 CHANGE (smoother): Path 1.13's smoother
+HISTORY_MINUTES = 30  # V3 CHANGE (smoother): rolling window, minutes (Path 1.12: 60, Path 1.13: 30)
+SMOOTHING = configure(HISTORY_MINUTES)  # V3 CHANGE (smoother)
 
 
 def _load(name: str, path: Path):
