@@ -1,0 +1,43 @@
+# Path 1.132: 15-minute scoring periods (parent 1.13)
+
+**What it is:** Path 1.13 with one change. The log loss used for early stopping and for the test scores is
+calculated over **15-minute** clock periods instead of 30-minute ones (25 periods a day: 09:15–09:29, 09:30–09:44, … 15:15–15:29). In each period, the
+smoothed probability at the last minute is compared with Block 2's label at that minute.
+
+**Same as 1.13:**
+
+- time-weighted training (a day 250 trading days older counts half), validation = last 20% of the training window;
+- smoother: rolling 30-minute window EWMA;
+- features, labels, folds and XGBoost settings;
+- Block 4 threshold fit and states, still on **30-minute** periods (reference incumbent).
+
+## How to run
+
+1.132 is trained **together with 1.133 and 1.134**. One training per fold serves all three; each keeps
+the trees up to its own early-stopping round, which are the same trees a separate run would build. From the
+Operator folder on the 12-core machine:
+
+```bash
+MODEL_PY=~/venv_path21/bin/python      # or any environment used for the parent runs
+"$MODEL_PY" -B -u mlmodelpaths/scoring_core/run.py 1.13 --preflight-only      # checks, ~2-3 min, no training
+nohup "$MODEL_PY" -B -u mlmodelpaths/scoring_core/run.py 1.13 > mlmodelpaths/scoring_core/run_1.13.txt 2>&1 &
+```
+
+The preflight must end with `SCORING CHECKS PASSED`. Expected run time for the family:
+about 2–2.5 hours (2 folds at a time × 6 threads).
+To run all 36 paths one family after another, use `run.py all`. Full instructions are in
+[../../scoring_core/README.md](../../scoring_core/README.md).
+
+## Results
+
+After the run, `results/` holds:
+
+- `summary.md`: pooled and per-fold test log loss, accuracy and F1 at 15 minutes, and at 30 minutes;
+- `fold_01/` … `fold_15/`: model, predictions, Block 4 states, `periods.parquet` (30-minute) and
+  `periods_15min.parquet`, thresholds and fold record;
+- `predictions_all_folds.parquet`, `periods_all_folds.parquet` and `periods_15min_all_folds.parquet`.
+
+## Code
+
+The code is in `mlmodelpaths/scoring_core/` (shared by all 36 paths). The parent's own files in
+`../path_1.13/` are imported and used as they are; nothing in them, in `core/` or in `rolling_core/` is changed.
