@@ -1,4 +1,6 @@
-"""Block 3.e2c - block3.e2b with time weights: every learned minute weighs Path 1 class weight x time weight  # E2C CHANGE
+"""v3.e2c.13 - block3.e2c with Path 1.13's 30-minute rolling smoother (early-stopping score and reports); training unchanged  # V3 CHANGE (smoother)
+
+Block 3.e2c - block3.e2b with time weights: every learned minute weighs Path 1 class weight x time weight  # E2C CHANGE
 0.5 ** (age / 250), age = trading days before the newest learned day (common_e.time_weights).  # E2C CHANGE
 
 Block 3.e2b: one XGBoost model walking forward: daily validation learning, rounds NOT fixed: every learned  # E2B CHANGE
@@ -54,8 +56,8 @@ from core.block3_model import dataset as D  # noqa: E402
 from core.block3_model import evaluate as E  # noqa: E402
 from core.block3_model import features as F  # noqa: E402
 from core.block3_model import predict as P  # noqa: E402
-from core.block3_model import train as T  # noqa: E402
-from core.block4_state import periods as P4  # noqa: E402  (period smoothing + period log loss only)
+from mlmodelpaths.rolling_core import train as T  # noqa: E402  # V3 CHANGE (smoother): period_frame with the rolling smoother
+from mlmodelpaths.rolling_core import periods as P4  # noqa: E402  # V3 CHANGE (smoother): rolling smoother (period smoothing + period log loss only)
 
 A, CH = G.A, G.CH
 OUT = G.RESULTS
@@ -309,6 +311,7 @@ def run_fold(fold: PL.EFold, L: Learner, manifest: dict) -> dict:
     steps = L.steps[first_step:]
     record = {
         "fold": fold.idx, "path": G.PATH_NAME,
+        "smoothing": G.SMOOTHING,  # V3 CHANGE (smoother)
         "model": "Path 1 XGBoost (multi:softprob, Path 1 params + class weights) carried through all folds; "
                  "validation learned day by day, rounds by early stopping on the unlearned validation days "  # E2B CHANGE
                  f"(days 1-{G.ES_LAST_DAY}), then day {G.ES_LAST_DAY}'s count; learned days weighted by class weight x time "  # E2C CHANGE
