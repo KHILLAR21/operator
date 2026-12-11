@@ -1,5 +1,7 @@
 """Block 3.e - shared inputs, settings and wiring.
 
+V3 CHANGE (period): v3.e2c.132 - v3.e2c.13 with the log loss over 15-minute periods (early stopping and reports, 30-minute report kept; smoother: 30-minute rolling (Path 1.13)); training unchanged.
+
 V3 CHANGE (smoother): v3.e2c.13 - block3.e2c with Path 1.13's 30-minute rolling smoother (early-stopping score and reports); training unchanged.
 
 E2B CHANGE: block3.e2b = block3.e1b with rounds picked by early stopping (ES_LAST_DAY; lines marked "E2B CHANGE").
@@ -45,8 +47,8 @@ ATM15_DIR = ROOT / "output" / "block3_no_vega_atm15_2026-10-15"         # Path 1
 CHAIN_DIR = ROOT / "mlmodel" / "output" / "block3_no_vega_all_strikes_2026-10-14"   # chain.py
 
 # ---------------------------------------------------------------- outputs ---
-RESULTS = BASE / "results_v3_e2c_13"          # fold_01 .. fold_NN + pooled  # V3 CHANGE (smoother)
-PATH_NAME = "v3.e2c.13"  # V3 CHANGE (smoother)
+RESULTS = BASE / "results_v3_e2c_132"          # fold_01 .. fold_NN + pooled  # V3 CHANGE (period)
+PATH_NAME = "v3.e2c.132"  # V3 CHANGE (period)
 
 # ---------------------------------------------------------------- settings ---
 WINDOW = 20                             # Block 2 label window (unchanged)
@@ -66,6 +68,8 @@ import pandas as pd  # noqa: E402
 
 from core.block3_model import config as C  # noqa: E402
 from core.block3_model import dataset as D  # noqa: E402
+SCORE_MINUTES = 15  # V3 CHANGE (period): log loss over N-minute periods (Path 1: 30)
+ES_NAME = f"period{SCORE_MINUTES}min_mlogloss"  # V3 CHANGE (period): early-stopping metric name
 from mlmodelpaths.rolling_core import configure  # noqa: E402  # V3 CHANGE (smoother): Path 1.13's smoother
 HISTORY_MINUTES = 30  # V3 CHANGE (smoother): rolling window, minutes (Path 1.12: 60, Path 1.13: 30)
 SMOOTHING = configure(HISTORY_MINUTES)  # V3 CHANGE (smoother)
