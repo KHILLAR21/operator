@@ -1,5 +1,7 @@
 """Block 3.e - shared inputs, settings and wiring.
 
+V3 CHANGE (period): v3.e1b.113 - block3.e1b with the log loss over 10-minute periods (early stopping and reports, 30-minute report kept; smoother: full-day EWMA (Path 1)); training unchanged.
+
 Block 3.e is Path 1's XGBoost regime model (4 regimes, multi:softprob, Path 1 params and class weights,
 33 market + ATM +-15 chain features) trained as ONE model that walks forward through time:
 
@@ -40,8 +42,8 @@ ATM15_DIR = ROOT / "output" / "block3_no_vega_atm15_2026-10-15"         # Path 1
 CHAIN_DIR = ROOT / "mlmodel" / "output" / "block3_no_vega_all_strikes_2026-10-14"   # chain.py
 
 # ---------------------------------------------------------------- outputs ---
-RESULTS = BASE / "results_e1b"          # fold_01 .. fold_NN (model, predictions, periods, record) + pooled
-PATH_NAME = "block3.e1b"
+RESULTS = BASE / "results_v3_e1b_113"          # fold_01 .. fold_NN + pooled  # V3 CHANGE (period)
+PATH_NAME = "v3.e1b.113"  # V3 CHANGE (period)
 
 # ---------------------------------------------------------------- settings ---
 WINDOW = 20                             # Block 2 label window (unchanged)
@@ -58,6 +60,8 @@ import pandas as pd  # noqa: E402
 
 from core.block3_model import config as C  # noqa: E402
 from core.block3_model import dataset as D  # noqa: E402
+SCORE_MINUTES = 10  # V3 CHANGE (period): log loss over N-minute periods (Path 1: 30)
+ES_NAME = f"period{SCORE_MINUTES}min_mlogloss"  # V3 CHANGE (period): early-stopping metric name
 
 
 def _load(name: str, path: Path):
