@@ -1,4 +1,6 @@
-"""Block 3.e1b - one XGBoost model walking forward: daily validation learning, FIXED 3 rounds per learned day,
+"""v3.e1b.12 - block3.e1b with Path 1.12's 60-minute rolling smoother (early-stopping score and reports); training unchanged  # V3 CHANGE (smoother)
+
+Block 3.e1b - one XGBoost model walking forward: daily validation learning, FIXED 3 rounds per learned day,
 new trees learn ALL days learned so far with equal weight (Path 1 class weights only).
 
 Per fold (plan_e.py), with the model carried over from the previous fold:
@@ -47,8 +49,8 @@ from core.block3_model import dataset as D  # noqa: E402
 from core.block3_model import evaluate as E  # noqa: E402
 from core.block3_model import features as F  # noqa: E402
 from core.block3_model import predict as P  # noqa: E402
-from core.block3_model import train as T  # noqa: E402
-from core.block4_state import periods as P4  # noqa: E402  (period smoothing + period log loss only)
+from mlmodelpaths.rolling_core import train as T  # noqa: E402  # V3 CHANGE (smoother): period_frame with the rolling smoother
+from mlmodelpaths.rolling_core import periods as P4  # noqa: E402  # V3 CHANGE (smoother): rolling smoother (period smoothing + period log loss only)
 
 A, CH = G.A, G.CH
 OUT = G.RESULTS
@@ -284,6 +286,7 @@ def run_fold(fold: PL.EFold, L: Learner, manifest: dict) -> dict:
     steps = L.steps[first_step:]
     record = {
         "fold": fold.idx, "path": G.PATH_NAME,
+        "smoothing": G.SMOOTHING,  # V3 CHANGE (smoother)
         "model": "Path 1 XGBoost (multi:softprob, Path 1 params + class weights) carried through all folds; "
                  f"validation learned day by day, fixed {G.ROUNDS_PER_DAY} rounds per learned day, all learned "
                  "days weighted equally",
